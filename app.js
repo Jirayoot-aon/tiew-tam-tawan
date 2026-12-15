@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 let db;
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('travel-pins', 2);
+    const r = indexedDB.open('travel-pins', 3);
     r.onupgradeneeded = (ev) => {
       const d = r.result;
       if (ev.oldVersion < 1) {
@@ -21,6 +21,7 @@ function openDB() {
         d.createObjectStore('expenses', { keyPath: 'id' }).createIndex('pinId', 'pinId');
         d.createObjectStore('trips', { keyPath: 'id' });
       }
+      if (ev.oldVersion < 3) d.createObjectStore('areas', { keyPath: 'id' }); // boundaries of places we've been (map colouring)
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -108,6 +109,7 @@ map.on('style.load', () => {
     if (map.getLayer(id)) { try { map.setPaintProperty(id, prop, val); } catch { /* layer type changed upstream */ } }
   }
   try { addPlacesLayer(); } catch { /* base style changed: keep its own POIs */ }
+  try { addVisitedLayers(); } catch { /* ignore */ }
 });
 
 // Google-Maps-like place icons: every named shop/restaurant/hotel... from the map tiles, shown from street
@@ -295,7 +297,7 @@ async function createPin(lat, lng, knownName, opts = {}) {
   await dbPut('pins', pin);
   const photos = opts.photos || (pendingPhotos.length ? pendingPhotos : null);
   if (!opts.photos && photos) setPending([]);
-  if (photos) await savePhotosTo(pin.id, photos);
+  if (photos) { await savePhotosTo(pin.id, photos); markVisited(pin); }
   await addPinMarker(pin);
   updateCount();
   if (opts.quiet) return pin;
@@ -720,6 +722,7 @@ async function deletePin() {
   pinMarkers.delete(pin.id);
   closeSheet();
   updateCount();
+  refreshVisited();
   toast('ลบแล้ว');
 }
 
@@ -771,6 +774,7 @@ async function addPhotos(files) {
   }
   if (current && current.pin.id === pin.id) renderPhotos();
   addPinMarker(pin);
+  if (ok) markVisited(pin);
   toast(ok === files.length ? `เก็บรูปแล้ว ${ok} รูป ✓` : `เก็บได้ ${ok} จาก ${files.length} รูป (บางไฟล์เปิดไม่ได้)`);
 }
 
@@ -793,6 +797,7 @@ $('#vDel').addEventListener('click', async () => {
   closeViewer();
   renderPhotos();
   addPinMarker(current.pin);
+  if (!current.photos.length) refreshVisited();
 });
 let touchX = null;
 $('#viewer').addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
@@ -1456,7 +1461,8 @@ async function openList() {
   const countries = new Set(pins.map((p) => p.cc).filter(Boolean));
   body.innerHTML = `
     <div class="head"><div class="ttl"><div class="big" style="font-size:21px">📚 สมุดทริป</div>
-      <div class="sub">${trips.length} ทริป · ${pins.length} ที่ · ${countries.size} ประเทศ ${[...countries].map(flag).join('')}</div></div>
+      <div class="sub">${trips.length} ทริป · ${pins.length} ที่ · ${countries.size} ประเทศ ${[...countries].map(flag).join('')}</div>
+      ${visited.stats.areas ? `<div class="sub">🩷 ระบายแล้ว ${visited.stats.areas} ตำบล/ย่าน ใน ${visited.stats.countries} ประเทศ</div>` : ''}</div>
       <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
     <div class="row" style="margin:10px 0 12px">
       <button class="primary" data-act="newTrip">✈️ เริ่มทริปใหม่</button>
@@ -1507,6 +1513,95 @@ async function importAll(file) {
   }
 }
 
+/* ---------------- visited areas: colour the sub-district / neighbourhood (and country) of every pin with photos ---------------- */
+const photoCount = (pinId) => done(store('photos').index('pinId').count(pinId));
+const EMPTY_FC = { type: 'FeatureCollection', features: [] };
+let visited = { areas: EMPTY_FC, countries: EMPTY_FC, stats: { areas: 0, countries: 0 } };
+
+async function reversePoly(lat, lng, zoom, threshold) {
+  const j = await nomiQueued(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=${zoom}&polygon_geojson=1&polygon_threshold=${threshold}&namedetails=1&accept-language=th,en`);
+  if (!j || !/Polygon/.test(j.geojson?.type || '')) return null;
+  const n = j.namedetails || {};
+  return { id: `${j.osm_type}${j.osm_id}`, name: n['name:th'] || n['name:en'] || j.name || '', level: j.addresstype, cc: (j.address?.country_code || '').toUpperCase(), geom: j.geojson };
+}
+// smallest boundary Nominatim has here: ตำบล/แขวง in Thailand, chome/ward in Japan... (Thai หมู่บ้าน rarely have one)
+async function fetchArea(lat, lng) {
+  for (const z of [14, 12, 10]) { const a = await reversePoly(lat, lng, z, 0.0002); if (a) return a; }
+  return null;
+}
+
+let markBusy = Promise.resolve();
+function markVisited(pin) {
+  markBusy = markBusy.then(() => markVisitedNow(pin)).catch(() => {});
+  return markBusy;
+}
+async function markVisitedNow(pin) {
+  pin = await dbGet('pins', pin.id);
+  if (!pin || !(await photoCount(pin.id))) return;
+  let changed = false;
+  if (!pin.areaId || !(await dbGet('areas', pin.areaId))) { // none yet, or restored from a backup without boundaries
+    const a = await fetchArea(pin.lat, pin.lng);
+    if (!a) return;
+    if (!(await dbGet('areas', a.id))) await dbPut('areas', a);
+    pin.areaId = a.id;
+    pin.cc = pin.cc || a.cc;
+    await dbPut('pins', pin);
+    changed = true;
+  }
+  if (pin.cc && !(await dbGet('areas', `cc:${pin.cc}`))) {
+    const c = await reversePoly(pin.lat, pin.lng, 3, 0.01);
+    if (c) { await dbPut('areas', { ...c, id: `cc:${pin.cc}`, level: 'country' }); changed = true; }
+  }
+  if (changed) refreshVisited();
+}
+
+async function refreshVisited() {
+  const pins = await dbAll('pins');
+  const byArea = new Map(), ccs = new Set();
+  for (const p of pins) {
+    if (!(await photoCount(p.id))) continue;
+    if (p.areaId) byArea.set(p.areaId, (byArea.get(p.areaId) || 0) + 1);
+    if (p.cc) ccs.add(p.cc);
+  }
+  const feats = [];
+  for (const [id, n] of byArea) {
+    const a = await dbGet('areas', id);
+    if (a) feats.push({ type: 'Feature', geometry: a.geom, properties: { name: a.name, pins: n } });
+  }
+  const cfeats = [];
+  for (const cc of ccs) {
+    const a = await dbGet('areas', `cc:${cc}`);
+    if (a) cfeats.push({ type: 'Feature', geometry: a.geom, properties: { name: a.name, cc } });
+  }
+  visited = { areas: { type: 'FeatureCollection', features: feats }, countries: { type: 'FeatureCollection', features: cfeats }, stats: { areas: byArea.size, countries: ccs.size } };
+  map.getSource('visited')?.setData(visited.areas);
+  map.getSource('visited-cc')?.setData(visited.countries);
+}
+
+function addVisitedLayers() {
+  if (map.getSource('visited')) return;
+  const firstLabel = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+  map.addSource('visited', { type: 'geojson', data: visited.areas });
+  map.addSource('visited-cc', { type: 'geojson', data: visited.countries });
+  // countries: warm wash on the globe, fading out as you zoom into a city
+  map.addLayer({ id: 'visited-cc-fill', type: 'fill', source: 'visited-cc', maxzoom: 9,
+    paint: { 'fill-color': '#ffb020', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 1, 0.45, 5, 0.3, 8, 0] } }, firstLabel);
+  map.addLayer({ id: 'visited-cc-line', type: 'line', source: 'visited-cc', maxzoom: 9,
+    paint: { 'line-color': '#e07a00', 'line-width': 1.5, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.9, 8, 0] } }, firstLabel);
+  // sub-districts / neighbourhoods: pink sticker fill with dashed outline
+  map.addLayer({ id: 'visited-fill', type: 'fill', source: 'visited', minzoom: 5,
+    paint: { 'fill-color': '#ff5a9a', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.55, 12, 0.28, 16, 0.14] } }, firstLabel);
+  map.addLayer({ id: 'visited-line', type: 'line', source: 'visited', minzoom: 5,
+    paint: { 'line-color': '#c2185b', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1, 14, 2.5], 'line-dasharray': [2, 1.5] } }, firstLabel);
+}
+map.on('click', 'visited-fill', (e) => {
+  if (map.queryRenderedFeatures(e.point, { layers: ['places'].filter((l) => map.getLayer(l)) }).length) return; // a shop icon wins
+  const f = e.features?.[0];
+  if (!f) return;
+  new maplibregl.Popup({ offset: 6, closeButton: false }).setLngLat(e.lngLat)
+    .setHTML(`<div class="pop"><div class="pop-nm">🩷 เคยมาแล้ว</div><div class="pop-meta">${esc(f.properties.name)} · ${f.properties.pins} หมุด</div></div>`).addTo(map);
+});
+
 /* ---------------- start ---------------- */
 (async function start() {
   db = await openDB();
@@ -1517,4 +1612,9 @@ async function importAll(file) {
   if (pins[0]) map.jumpTo({ center: [pins[0].lng, pins[0].lat] });
   map.once('load', () => requestAnimationFrame(spin));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  await refreshVisited();
+  // colour older pins too (one boundary lookup per second in the background)
+  for (const p of pins) {
+    if (!p.areaId || !(await dbGet('areas', p.areaId)) || (p.cc && !(await dbGet('areas', `cc:${p.cc}`)))) markVisited(p);
+  }
 })();

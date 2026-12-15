@@ -107,6 +107,110 @@ map.on('style.load', () => {
   for (const [id, [prop, val]] of Object.entries(CARTOON)) {
     if (map.getLayer(id)) { try { map.setPaintProperty(id, prop, val); } catch { /* layer type changed upstream */ } }
   }
+  try { addPlacesLayer(); } catch { /* base style changed: keep its own POIs */ }
+});
+
+// Google-Maps-like place icons: every named shop/restaurant/hotel... from the map tiles, shown from street
+// level, Thai name first, coloured by kind, tappable. Replaces the style's sparse poi_r* layers.
+const NAME_TH_FIRST = ['coalesce', ['get', 'name:th'], ['get', 'name:en'], ['get', 'name_en'], ['get', 'name']];
+const POI_TH = {
+  restaurant: 'ร้านอาหาร', fast_food: 'ฟาสต์ฟู้ด', cafe: 'คาเฟ่', bar: 'บาร์', beer: 'ผับ/บาร์', ice_cream: 'ไอศกรีม',
+  bakery: 'เบเกอรี่', lodging: 'ที่พัก', shop: 'ร้านค้า', grocery: 'ร้านสะดวกซื้อ/ของชำ', clothing_store: 'ร้านเสื้อผ้า',
+  fuel: 'ปั๊มน้ำมัน', hospital: 'โรงพยาบาล/คลินิก', pharmacy: 'ร้านขายยา', bank: 'ธนาคาร/ATM', attraction: 'ที่เที่ยว',
+  museum: 'พิพิธภัณฑ์', place_of_worship: 'วัด/ศาสนสถาน', park: 'สวน', railway: 'สถานีรถไฟ', bus: 'ป้ายรถเมล์',
+  convenience: 'ร้านสะดวกซื้อ', supermarket: 'ซูเปอร์มาร์เก็ต', marketplace: 'ตลาด', hotel: 'โรงแรม', hostel: 'โฮสเทล',
+  guest_house: 'เกสต์เฮาส์', post: 'ไปรษณีย์', police: 'ตำรวจ', school: 'โรงเรียน', college: 'มหาวิทยาลัย/วิทยาลัย',
+  library: 'ห้องสมุด', laundry: 'ร้านซักผ้า', office: 'สำนักงาน', zoo: 'สวนสัตว์', stadium: 'สนามกีฬา',
+};
+// [icon, colour, priority (lower = drawn first when space is tight)] per OpenMapTiles poi class/subclass
+const PLACE_KIND = {
+  restaurant: ['🍜', '#ff5a7a', 1], fast_food: ['🍔', '#ff5a7a', 1], food_court: ['🍜', '#ff5a7a', 1],
+  cafe: ['☕', '#b0703a', 1], bakery: ['🥐', '#b0703a', 2], ice_cream: ['🍦', '#ff8fb8', 2],
+  bar: ['🍺', '#e08a2c', 3], beer: ['🍺', '#e08a2c', 3], pub: ['🍺', '#e08a2c', 3],
+  attraction: ['🏛️', '#2bb673', 0], museum: ['🏛️', '#2bb673', 0], castle: ['🏯', '#2bb673', 0], zoo: ['🦒', '#2bb673', 0],
+  aquarium: ['🐠', '#2bb673', 0], viewpoint: ['🌄', '#2bb673', 0], place_of_worship: ['🛕', '#2bb673', 1], park: ['🌳', '#3aa655', 2],
+  lodging: ['🛏️', '#8a6bff', 1], hotel: ['🛏️', '#8a6bff', 1],
+  grocery: ['🏪', '#1fa463', 1], convenience: ['🏪', '#1fa463', 1], supermarket: ['🛒', '#1fa463', 1], marketplace: ['🧺', '#e08a2c', 1],
+  shop: ['🛍️', '#3b82f6', 3], clothing_store: ['👕', '#3b82f6', 3], mall: ['🛍️', '#3b82f6', 1], department_store: ['🛍️', '#3b82f6', 1],
+  fuel: ['⛽', '#5b6bff', 1], hospital: ['🏥', '#e53935', 1], pharmacy: ['💊', '#e53935', 1], clinic: ['🏥', '#e53935', 2],
+  bank: ['💰', '#c99a00', 2], atm: ['💰', '#c99a00', 2], post: ['📮', '#64748b', 4], police: ['👮', '#334155', 3],
+  railway: ['🚉', '#0ea5e9', 1], bus: ['🚌', '#0ea5e9', 4], ferry_terminal: ['⛴️', '#0ea5e9', 2], laundry: ['🧺', '#64748b', 5],
+};
+const PLACE_HIDE = ['office', 'parking', 'veterinary', 'pitch', 'toll_booth', 'cemetery', 'school', 'college', 'library', 'town_hall', 'golf', 'stadium', 'information', 'entrance', 'bicycle', 'car', 'campsite', 'swimming', 'fitness_centre'];
+const KIND_KEYS = Object.keys(PLACE_KIND);
+
+function addPlaceIcons() {
+  const S = 2, R = 15 * S, W = (R + 3 * S) * 2; // cartoon sticker: coloured circle, thick ink outline, emoji
+  const draw = (icon, color) => {
+    const c = document.createElement('canvas'); c.width = c.height = W;
+    const g = c.getContext('2d');
+    g.beginPath(); g.arc(W / 2 + S, W / 2 + 1.5 * S, R, 0, 7); g.fillStyle = '#2b2140'; g.fill(); // hard shadow
+    g.beginPath(); g.arc(W / 2, W / 2, R, 0, 7); g.fillStyle = color; g.fill();
+    g.lineWidth = 2.5 * S; g.strokeStyle = '#2b2140'; g.stroke();
+    g.font = `${17 * S}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(icon, W / 2, W / 2 + S);
+    return g.getImageData(0, 0, W, W);
+  };
+  for (const [k, [icon, color]] of Object.entries(PLACE_KIND)) if (!map.hasImage(`pk-${k}`)) map.addImage(`pk-${k}`, draw(icon, color), { pixelRatio: S });
+  if (!map.hasImage('pk-other')) map.addImage('pk-other', draw('📍', '#ffffff'), { pixelRatio: S });
+}
+
+function addPlacesLayer() {
+  const base = map.getLayer('poi_r1');
+  if (!base || map.getLayer('places')) return;
+  addPlaceIcons();
+  const kindExpr = ['case',
+    ['in', ['get', 'subclass'], ['literal', KIND_KEYS]], ['get', 'subclass'],
+    ['in', ['get', 'class'], ['literal', KIND_KEYS]], ['get', 'class'], 'other'];
+  const prioExpr = ['match', kindExpr, ...Object.entries(PLACE_KIND).flatMap(([k, v]) => [k, v[2]]), 6];
+  ['poi_r1', 'poi_r7', 'poi_r20'].forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', 'none'));
+  for (const id of ['label_city', 'label_city_capital', 'label_town', 'label_village', 'label_other', 'label_country_1', 'label_country_2', 'label_country_3', 'label_state']) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'text-field', ['coalesce', ['get', 'name:th'], ['get', 'name:latin'], ['get', 'name']]);
+  }
+  map.addLayer({
+    id: 'places', type: 'symbol', source: base.source, 'source-layer': 'poi', minzoom: 14,
+    filter: ['all', ['match', ['geometry-type'], ['Point', 'MultiPoint'], true, false], ['has', 'name'],
+      ['!', ['in', ['get', 'class'], ['literal', PLACE_HIDE]]]],
+    layout: {
+      'icon-image': ['concat', 'pk-', kindExpr],
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.62, 16, 0.8, 18, 0.95],
+      'text-field': ['step', ['zoom'], ['case', ['<=', prioExpr, 1], NAME_TH_FIRST, ''], 15.5, NAME_TH_FIRST],
+      'text-font': ['Noto Sans Bold'],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 14, 10.5, 17, 13],
+      'text-anchor': 'top', 'text-offset': [0, 1.05], 'text-max-width': 8,
+      'text-optional': true, // icon still shows when the name doesn't fit, like Google Maps
+      'symbol-sort-key': ['+', ['*', prioExpr, 100], ['coalesce', ['get', 'rank'], 50]],
+      'icon-padding': 1, 'text-padding': 1,
+    },
+    paint: {
+      'text-color': ['match', kindExpr, ...Object.entries(PLACE_KIND).flatMap(([k, v]) => [k, v[1] === '#ffffff' ? '#334155' : v[1]]), '#334155'],
+      'text-halo-color': '#ffffff', 'text-halo-width': 1.8,
+    },
+  }, map.getLayer('poi_transit') ? 'poi_transit' : undefined);
+}
+
+map.on('mouseenter', 'places', () => { map.getCanvas().style.cursor = 'pointer'; });
+map.on('mouseleave', 'places', () => { map.getCanvas().style.cursor = ''; });
+map.on('click', 'places', (e) => {
+  const f = e.features?.[0];
+  if (!f) return;
+  const p = f.properties;
+  const [lng, lat] = f.geometry.coordinates;
+  const name = p['name:th'] || p['name:en'] || p.name_en || p.name;
+  const local = p.name && p.name !== name ? p.name : '';
+  const kind = POI_TH[p.subclass] || POI_TH[p.class] || '';
+  const d = here ? distM(here.lat, here.lng, lat, lng) : null;
+  const el = document.createElement('div');
+  el.className = 'pop';
+  el.innerHTML = `<div class="pop-nm">${esc(name)}</div>${local ? `<div class="pop-alt">${esc(local)}</div>` : ''}
+    <div class="pop-meta">${esc([kind, d != null ? `${fmtDist(d)} · ${travelHint(d)}` : ''].filter(Boolean).join(' · '))}</div>
+    <div class="row">
+      <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(local || name)}/@${lat},${lng},18z">⭐ ดาว/รีวิว</a>
+      <a class="chip" target="_blank" rel="noopener" href="${gmapsDir(lat, lng, d != null && d < 2500 ? 'walking' : 'transit')}">🧭 ไปยังไง</a>
+      <button class="chip" data-pop-pin>📍 ปัก</button>
+    </div>`;
+  const popup = new maplibregl.Popup({ offset: 14, maxWidth: '260px' }).setLngLat([lng, lat]).setDOMContent(el).addTo(map);
+  el.querySelector('[data-pop-pin]').addEventListener('click', () => { popup.remove(); createPin(lat, lng, name); });
 });
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
 // Location button: follows you as you move (tap again to stop), and opens the "around me" panel.
@@ -175,10 +279,11 @@ async function reverseGeocode(lat, lng) {
   };
 }
 
-async function createPin(lat, lng) {
+async function createPin(lat, lng, knownName) {
   const pin = { id: uid(), lat, lng, created: Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: activeTrip.get() };
   toast('<span class="spin">🌏</span> กำลังดูว่าที่นี่คือที่ไหน...', 0);
   try { Object.assign(pin, await reverseGeocode(lat, lng)); } catch { /* offline: keep defaults */ }
+  if (knownName) pin.name = knownName; // pinned from a map icon: keep the shop's own name
   await dbPut('pins', pin);
   await addPinMarker(pin);
   updateCount();

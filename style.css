@@ -116,6 +116,12 @@ button { font-size: inherit; cursor: pointer; border: 0; background: none; color
 }
 @keyframes up { from { transform: translateY(40%); } }
 .sheet.half { max-height: 46vh; }
+.pop { font-family: 'Mali', sans-serif; color: var(--ink); min-width: 180px; }
+.pop-nm { font-weight: 700; font-size: 15px; line-height: 1.25; padding-right: 14px; }
+.pop-alt { font-size: 12px; opacity: .65; }
+.pop-meta { font-size: 12px; margin: 3px 0 6px; }
+.pop .row { gap: 5px; }
+.pop .chip { font-size: 12px; padding: 4px 8px; }
 .sheet.mini { max-height: 124px; }
 .sheet.mini #sheetBody { overflow: hidden; }
 .grab { width: 100%; padding: 10px 0 6px; flex: none; cursor: pointer; }

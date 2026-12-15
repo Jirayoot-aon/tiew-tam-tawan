@@ -25,6 +25,13 @@
     <div class="brand-main">☀️ เที่ยวไปตามตะวัน</div>
     <div class="brand-sub">🍃 บุกบั่นไปตามลม <span id="pinCount"></span></div>
   </div>
+  <form class="search" id="searchForm" autocomplete="off">
+    <input id="q" type="search" placeholder="ค้นหาสถานที่ เช่น วัดอรุณ, Tokyo Tower" enterkeyhint="search">
+    <button type="submit" class="search-go" aria-label="ค้นหา">🔎</button>
+    <label class="search-cam" title="ปักหมุดจากรูปเก่า" aria-label="ปักหมุดจากรูปเก่า">📷<input type="file" id="oldPhotos" accept="image/*" multiple hidden></label>
+  </form>
+  <div id="results" class="results hidden"></div>
+  <div id="pendingBar" class="pending hidden"><span id="pendingText"></span><button id="pendingX" aria-label="ทิ้งรูปที่รอ">✕</button></div>
   <div id="tripNow" class="trip-now hidden"></div>
   <button id="routeChip" class="route-chip hidden"></button>
 </div>

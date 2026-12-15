@@ -116,6 +116,30 @@ button { font-size: inherit; cursor: pointer; border: 0; background: none; color
 }
 @keyframes up { from { transform: translateY(40%); } }
 .sheet.half { max-height: 46vh; }
+/* search bar + old-photo button */
+.topbar { right: 64px; }
+.search { align-self: stretch; display: flex; gap: 6px; pointer-events: auto; max-width: 460px; }
+.search input { flex: 1; min-width: 0; font: 600 15px 'Mali', sans-serif; color: var(--ink); background: var(--paper);
+  border: var(--line); border-radius: 999px; padding: 9px 14px; box-shadow: var(--pop-s); outline: none; }
+.search input:focus { background: #fff; }
+.search-go, .search-cam { flex: none; width: 42px; height: 42px; display: grid; place-items: center; font-size: 19px;
+  background: var(--paper); border: var(--line); border-radius: 50%; box-shadow: var(--pop-s); cursor: pointer; padding: 0; }
+.search-cam { background: var(--mint); }
+.results { align-self: stretch; max-width: 460px; max-height: 50vh; overflow-y: auto; pointer-events: auto; background: #fff;
+  border: var(--line); border-radius: 18px; box-shadow: var(--pop); padding: 4px; }
+.res { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; background: none; border: 0;
+  border-radius: 12px; padding: 8px 10px; font: inherit; color: var(--ink); cursor: pointer; }
+.res:active, .res:hover { background: #fff4c7; }
+.res-ic { font-size: 20px; flex: none; }
+.res-nm { font-weight: 700; font-size: 14px; line-height: 1.3; }
+.res-sub { font-size: 12px; opacity: .65; line-height: 1.3; }
+.res-head { font-size: 12px; font-weight: 700; opacity: .6; padding: 6px 10px 2px; }
+.results .muted { padding: 10px; margin: 0; }
+.pending { align-self: stretch; max-width: 460px; display: flex; gap: 8px; align-items: center; pointer-events: auto;
+  background: var(--mint); border: 2.5px solid var(--ink); border-radius: 14px; padding: 6px 6px 6px 12px; font-size: 13px; font-weight: 600; box-shadow: var(--pop-s); }
+.pending span { flex: 1; }
+.pending button { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--ink); background: #fff; font-weight: 700; }
+.search-pin { font-size: 34px; filter: drop-shadow(2px 3px 0 var(--ink)); }
 .gq { margin: 10px 0 6px; padding: 10px; border: 2.5px solid var(--ink); border-radius: 16px; background: #fff; box-shadow: 3px 3px 0 var(--ink); }
 .gq-title { font-weight: 700; font-size: 14px; margin-bottom: 8px; }
 .gq-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }

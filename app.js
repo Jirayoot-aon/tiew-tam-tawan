@@ -279,18 +279,248 @@ async function reverseGeocode(lat, lng) {
   };
 }
 
-async function createPin(lat, lng, knownName) {
-  const pin = { id: uid(), lat, lng, created: Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: activeTrip.get() };
+// Photos waiting for a place (old photos without GPS): attached to the next pin made by search or 🎯.
+let pendingPhotos = [];
+function setPending(list) {
+  pendingPhotos = list;
+  $('#pendingBar').classList.toggle('hidden', !list.length);
+  $('#pendingText').textContent = `📷 มีรูปรอใส่ ${list.length} รูป — ค้นหาชื่อที่ หรือกด 🎯 เลือกบนแผนที่ แล้วปักหมุด`;
+}
+
+async function createPin(lat, lng, knownName, opts = {}) {
+  const pin = { id: uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: activeTrip.get() };
   toast('<span class="spin">🌏</span> กำลังดูว่าที่นี่คือที่ไหน...', 0);
   try { Object.assign(pin, await reverseGeocode(lat, lng)); } catch { /* offline: keep defaults */ }
-  if (knownName) pin.name = knownName; // pinned from a map icon: keep the shop's own name
+  if (knownName) pin.name = knownName; // pinned from a map icon / search: keep the place's own name
   await dbPut('pins', pin);
+  const photos = opts.photos || (pendingPhotos.length ? pendingPhotos : null);
+  if (!opts.photos && photos) setPending([]);
+  if (photos) await savePhotosTo(pin.id, photos);
   await addPinMarker(pin);
   updateCount();
-  toast('ปักหมุดแล้ว 📍');
+  if (opts.quiet) return pin;
+  toast(photos ? `ปักหมุดพร้อมรูป ${photos.length} รูปแล้ว 📍` : 'ปักหมุดแล้ว 📍');
   map.flyTo({ center: [lng, lat], zoom: 15, speed: 1.4 });
   openPin(pin.id);
+  return pin;
 }
+
+// photos: [{file, taken}] → resized and stored under the pin
+async function savePhotosTo(pinId, photos) {
+  let ok = 0;
+  for (const [i, p] of photos.entries()) {
+    toast(`<span class="spin">📷</span> กำลังบันทึกรูป ${i + 1}/${photos.length}`, 0);
+    try {
+      await dbPut('photos', { id: uid(), pinId, created: p.taken || Date.now(), blob: await resizeImage(p.file, 2000, 0.86), thumb: await resizeImage(p.file, 400, 0.8) });
+      ok++;
+    } catch { /* unreadable file: skip */ }
+  }
+  return ok;
+}
+
+/* ---------------- EXIF: GPS + date taken from a JPEG ---------------- */
+async function readExif(file) {
+  try {
+    const buf = await file.slice(0, 256 * 1024).arrayBuffer();
+    const v = new DataView(buf);
+    if (v.getUint16(0) !== 0xffd8) return null; // not a JPEG
+    let o = 2;
+    while (o + 4 < v.byteLength) {
+      const marker = v.getUint16(o), len = v.getUint16(o + 2);
+      if (marker === 0xffe1 && v.getUint32(o + 4) === 0x45786966) return parseTiff(v, o + 10); // "Exif"
+      if ((marker & 0xff00) !== 0xff00 || marker === 0xffda) break;
+      o += 2 + len;
+    }
+  } catch { /* corrupt or unreadable */ }
+  return null;
+}
+function parseTiff(v, t) {
+  const le = v.getUint16(t) === 0x4949;
+  const u16 = (p) => v.getUint16(t + p, le), u32 = (p) => v.getUint32(t + p, le);
+  const ifd = (off) => {
+    const out = {}, n = u16(off);
+    for (let i = 0; i < n; i++) {
+      const e = off + 2 + i * 12, tag = u16(e), type = u16(e + 2), cnt = u32(e + 4);
+      const ptr = (type === 2 && cnt <= 4) || (type === 3 && cnt <= 2) || (type === 4 && cnt <= 1) ? e + 8 : u32(e + 8);
+      if (type === 2) out[tag] = String.fromCharCode(...new Uint8Array(v.buffer, v.byteOffset + t + ptr, Math.max(0, cnt - 1)));
+      else if (type === 5) out[tag] = Array.from({ length: cnt }, (_, k) => u32(ptr + k * 8) / (u32(ptr + k * 8 + 4) || 1));
+      else if (type === 3) out[tag] = u16(e + 8);
+      else if (type === 4) out[tag] = u32(e + 8);
+    }
+    return out;
+  };
+  const ifd0 = ifd(u32(4));
+  const res = {};
+  if (ifd0[0x8825]) {
+    const g = ifd(ifd0[0x8825]);
+    const dms = (a) => a && a[0] + (a[1] || 0) / 60 + (a[2] || 0) / 3600;
+    const lat = dms(g[2]), lng = dms(g[4]);
+    if (lat && lng && !(lat === 0 && lng === 0)) {
+      res.lat = (g[1] === 'S' ? -1 : 1) * lat;
+      res.lng = (g[3] === 'W' ? -1 : 1) * lng;
+    }
+  }
+  const ex = ifd0[0x8769] ? ifd(ifd0[0x8769]) : {};
+  const ds = ex[0x9003] || ifd0[0x0132]; // "2024:12:01 14:03:22"
+  if (ds) { const d = new Date(ds.trim().replace(/^(\d+):(\d+):(\d+)[ T]/, '$1-$2-$3T')); if (!isNaN(d)) res.taken = d.getTime(); }
+  return res;
+}
+
+// "📷 ปักหมุดจากรูปเก่า": photos with GPS become pins (nearby photos share one pin); the rest wait for a place.
+async function pinsFromPhotos(files) {
+  stopSpin();
+  closeSheet();
+  toast('<span class="spin">🔎</span> กำลังอ่านพิกัดในรูป...', 0);
+  const items = [];
+  for (const file of files) items.push({ file, ...(await readExif(file) || {}) });
+  const withGps = items.filter((p) => p.lat != null), noGps = items.filter((p) => p.lat == null);
+  const groups = [];
+  for (const p of withGps.sort((a, b) => (a.taken || 0) - (b.taken || 0))) {
+    const g = groups.find((x) => distM(x.lat, x.lng, p.lat, p.lng) < 250);
+    if (g) g.photos.push(p); else groups.push({ lat: p.lat, lng: p.lng, photos: [p] });
+  }
+  const pins = [];
+  for (const g of groups) pins.push(await createPin(g.lat, g.lng, null, { photos: g.photos, created: g.photos[0].taken, quiet: true }));
+  if (pins.length === 1) {
+    map.flyTo({ center: [pins[0].lng, pins[0].lat], zoom: 15, speed: 1.4 });
+    openPin(pins[0].id);
+  } else if (pins.length > 1) {
+    const b = new maplibregl.LngLatBounds();
+    pins.forEach((p) => b.extend([p.lng, p.lat]));
+    map.fitBounds(b, { padding: 70, maxZoom: 14 });
+  }
+  if (noGps.length) setPending([...pendingPhotos, ...noGps]);
+  const msg = [pins.length ? `ปักหมุดจากรูปแล้ว ${pins.length} ที่ (${withGps.length} รูป) 📍` : '',
+    noGps.length ? `${noGps.length} รูปไม่มีพิกัด — ค้นหาชื่อที่ หรือกด 🎯 เพื่อเลือกที่ให้รูปพวกนี้` : ''].filter(Boolean).join('<br>');
+  toast(msg, 6000);
+}
+
+/* ---------------- search box ---------------- */
+// Nominatim forbids search-as-you-type, so places are searched on Enter / 🔎; our own pins filter live.
+const results = $('#results');
+let searchSeq = 0, searchMarker = null, searchHits = [];
+const RES_IC = { restaurant: '🍜', fast_food: '🍔', cafe: '☕', hotel: '🛏️', hostel: '🛏️', guest_house: '🛏️', museum: '🏛️', attraction: '🏛️',
+  place_of_worship: '🛕', temple: '🛕', park: '🌳', viewpoint: '🌄', station: '🚉', mall: '🛍️', marketplace: '🧺', city: '🏙️', town: '🏘️',
+  village: '🏡', administrative: '🗺️', aerodrome: '✈️', beach: '🏖️', peak: '⛰️', island: '🏝️', zoo: '🦒', aquarium: '🐠' };
+
+async function ownPinHits(q) {
+  const s = q.trim().toLowerCase();
+  if (!s) return [];
+  return (await dbAll('pins')).filter((p) => [p.name, p.area, p.country, p.note].some((x) => (x || '').toLowerCase().includes(s))).slice(0, 5);
+}
+function renderResults(pins, places, state) {
+  searchHits = places;
+  const rows = [];
+  if (pins.length) {
+    rows.push('<div class="res-head">📍 หมุดของเรา</div>');
+    pins.forEach((p) => rows.push(`<button class="res" data-respin="${esc(p.id)}"><span class="res-ic">${flag(p.cc) || '📍'}</span>
+      <span><div class="res-nm">${esc(p.name)}</div><div class="res-sub">${esc([p.area, p.country].filter(Boolean).join(', '))}</div></span></button>`));
+  }
+  if (state === 'loading') rows.push('<p class="muted"><span class="spin">🔎</span> กำลังค้นหา...</p>');
+  else if (state === 'hint') rows.push('<p class="muted">กด 🔎 หรือ Enter เพื่อค้นสถานที่ทั่วโลก</p>');
+  else if (state === 'error') rows.push('<p class="muted">ค้นไม่ได้ (เน็ตไม่ดี?) ลองอีกครั้งนะ</p>');
+  else if (places.length) {
+    rows.push('<div class="res-head">🌏 สถานที่</div>');
+    places.forEach((r, i) => rows.push(`<button class="res" data-resplace="${i}"><span class="res-ic">${r.icon}</span>
+      <span><div class="res-nm">${esc(r.name)}</div><div class="res-sub">${esc(r.sub)}</div></span></button>`));
+  } else if (state === 'done') rows.push('<p class="muted">ไม่เจอ ลองพิมพ์ชื่อภาษาอังกฤษ หรือเติมชื่อเมือง เช่น "Ichiran Shibuya"</p>');
+  results.innerHTML = rows.join('');
+  results.classList.toggle('hidden', !rows.length);
+}
+
+$('#q').addEventListener('input', async (e) => {
+  searchSeq++;
+  const q = e.target.value;
+  if (!q.trim()) { results.classList.add('hidden'); return; }
+  const seq = searchSeq;
+  const pins = await ownPinHits(q);
+  if (seq === searchSeq) renderResults(pins, [], 'hint');
+});
+$('#q').addEventListener('focus', () => { stopSpin(); if ($('#q').value.trim() && results.innerHTML) results.classList.remove('hidden'); });
+$('#searchForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = $('#q').value.trim();
+  if (!q) return;
+  const seq = ++searchSeq;
+  const pins = await ownPinHits(q);
+  renderResults(pins, [], 'loading');
+  const b = map.getBounds(); // prefer places near what's on screen, but search the whole world
+  const url = 'https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
+    format: 'jsonv2', q, limit: 8, namedetails: 1, addressdetails: 1, 'accept-language': 'th,en',
+    viewbox: [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map((x) => Math.max(-180, Math.min(180, x)).toFixed(4)).join(','),
+  });
+  try {
+    const list = await nomiQueued(url, () => seq !== searchSeq);
+    if (seq !== searchSeq) return;
+    const places = list.map((r) => {
+      const n = r.namedetails || {}, a = r.address || {};
+      const name = n['name:th'] || n['name:en'] || r.name || r.display_name.split(',')[0];
+      const where = [a.suburb || a.city_district, a.city || a.town || a.village || a.county, a.state, a.country].filter(Boolean);
+      return {
+        name, local: r.name && r.name !== name ? r.name : '', lat: +r.lat, lng: +r.lon, cc: (a.country_code || '').toUpperCase(),
+        icon: RES_IC[r.type] || RES_IC[r.category] || '📍',
+        sub: [KIND_TH[r.type] || '', [...new Set(where)].slice(0, 3).join(', ')].filter(Boolean).join(' · '),
+        box: r.boundingbox, zoomOut: ['city', 'town', 'administrative', 'state', 'country', 'island'].includes(r.type) || r.addresstype === 'city',
+      };
+    });
+    renderResults(pins, places, 'done');
+  } catch (err) { if (err.message !== 'stale' && seq === searchSeq) renderResults(pins, [], 'error'); }
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.search, .results')) results.classList.add('hidden');
+});
+results.addEventListener('click', async (e) => {
+  const pinBtn = e.target.closest('[data-respin]');
+  const placeBtn = e.target.closest('[data-resplace]');
+  if (!pinBtn && !placeBtn) return;
+  results.classList.add('hidden');
+  $('#q').blur();
+  if (pinBtn) {
+    const p = await dbGet('pins', pinBtn.dataset.respin);
+    map.flyTo({ center: [p.lng, p.lat], zoom: 15, speed: 1.4 });
+    openPin(p.id);
+    return;
+  }
+  showSearchPlace(searchHits[+placeBtn.dataset.resplace]);
+});
+
+function showSearchPlace(r) {
+  closeSheet();
+  searchMarker?.remove();
+  if (r.zoomOut && r.box) {
+    const [s, n, w, e] = r.box.map(Number);
+    map.fitBounds([[w, s], [e, n]], { padding: 40, maxZoom: 13 });
+  } else map.flyTo({ center: [r.lng, r.lat], zoom: 16, speed: 1.4 });
+  const el = document.createElement('div');
+  el.className = 'pop';
+  const nPend = pendingPhotos.length;
+  el.innerHTML = `<div class="pop-nm">${esc(r.name)}</div>${r.local ? `<div class="pop-alt">${esc(r.local)}</div>` : ''}
+    <div class="pop-meta">${esc(r.sub)}</div>
+    <div class="row">
+      <button class="chip" data-sp-pin style="background:var(--sun)">📍 ปักหมุด${nPend ? ` + ใส่ ${nPend} รูป` : ''}</button>
+      <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(r.local || r.name)}/@${r.lat},${r.lng},17z">⭐ ดาว/รีวิว</a>
+      <a class="chip" target="_blank" rel="noopener" href="${gmapsDir(r.lat, r.lng, 'transit')}">🧭 ไปยังไง</a>
+    </div>`;
+  const mk = document.createElement('div');
+  mk.className = 'search-pin';
+  mk.textContent = '📌';
+  const popup = new maplibregl.Popup({ offset: 30, maxWidth: '270px', closeOnClick: false }).setDOMContent(el);
+  searchMarker = new maplibregl.Marker({ element: mk, anchor: 'bottom' }).setLngLat([r.lng, r.lat]).setPopup(popup).addTo(map);
+  popup.on('close', () => { /* keep the 📌 so it can be tapped again */ });
+  searchMarker.togglePopup();
+  el.querySelector('[data-sp-pin]').addEventListener('click', async () => {
+    searchMarker?.remove(); searchMarker = null;
+    $('#q').value = '';
+    await createPin(r.lat, r.lng, r.zoomOut ? null : r.name);
+  });
+}
+
+$('#oldPhotos').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) pinsFromPhotos(files);
+});
+$('#pendingX').addEventListener('click', () => { setPending([]); toast('ทิ้งรูปที่รอใส่แล้ว'); });
 
 $('#btnPinHere').addEventListener('click', async () => {
   stopSpin();
@@ -504,19 +734,27 @@ function renderPhotos() {
   }).join('') + `<label class="ph add">＋<span>เพิ่มรูป</span><input type="file" id="addPhoto" accept="image/*" multiple hidden></label>`;
 }
 
-async function resizeImage(file, max, quality) {
+async function loadImage(file) {
+  // createImageBitmap is faster and also works while the page is in the background; <img> is the fallback
+  if (window.createImageBitmap) {
+    try { const b = await createImageBitmap(file, { imageOrientation: 'from-image' }); return { src: b, w: b.width, h: b.height, done: () => b.close() }; }
+    catch { /* unsupported format/option: fall back */ }
+  }
   const url = URL.createObjectURL(file);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+  return { src: img, w: img.naturalWidth, h: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
+}
+async function resizeImage(file, max, quality) {
+  const im = await loadImage(file);
   try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const s = Math.min(1, max / Math.max(im.w, im.h));
     const c = document.createElement('canvas');
-    c.width = Math.round(img.naturalWidth * s);
-    c.height = Math.round(img.naturalHeight * s);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    c.width = Math.round(im.w * s);
+    c.height = Math.round(im.h * s);
+    c.getContext('2d').drawImage(im.src, 0, 0, c.width, c.height);
     return await new Promise((r) => c.toBlob(r, 'image/jpeg', quality));
-  } finally { URL.revokeObjectURL(url); }
+  } finally { im.done(); }
 }
 
 async function addPhotos(files) {

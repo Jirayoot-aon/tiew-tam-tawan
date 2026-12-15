@@ -392,6 +392,7 @@ async function openPin(id) {
       <div class="tabs-title">${title}</div>
       <div class="tabs">${Object.entries(CATS).filter(([, c]) => c.group === g)
         .map(([k, c]) => `<button data-cat="${k}" style="--c:${c.color}">${c.icon} ${c.label}</button>`).join('')}</div>`).join('')}
+    ${gmapsShortcuts(pin.lat, pin.lng)}
     <div id="nearby"></div>
     <p class="note">ข้อมูลสถานที่จาก OpenStreetMap · ดาวรีวิวและราคาที่พักดูต่อใน Google Maps / Booking</p>
 
@@ -907,6 +908,21 @@ function flyToPoi(id) {
   if (m && !m.getPopup().isOpen()) m.togglePopup();
 }
 
+/* ---------------- Google Maps shortcuts (free: opens the Google Maps app searching around a point) ---------------- */
+const GMAPS_Q = [
+  ['🍜', 'ร้านอาหาร', 'restaurants', '#ff5a7a'], ['☕', 'คาเฟ่', 'cafes', '#b0703a'], ['🏛️', 'ที่เที่ยว', 'tourist attractions', '#2bb673'],
+  ['🏪', 'ร้านสะดวกซื้อ', 'convenience store', '#1fa463'], ['🧺', 'ตลาด', 'market', '#e08a2c'], ['💊', 'ร้านยา', 'pharmacy', '#e53935'],
+  ['⛽', 'ปั๊มน้ำมัน', 'gas station', '#5b6bff'], ['🛏️', 'โรงแรม', 'hotels', '#8a6bff'], ['🏧', 'ATM', 'atm', '#c99a00'],
+];
+function gmapsShortcuts(lat, lng) {
+  const url = (q) => `https://www.google.com/maps/search/${encodeURIComponent(q)}/@${lat},${lng},16z`;
+  return `<div class="gq">
+    <div class="gq-title">🔎 ดูครบทุกร้าน + ดาวรีวิว ใน Google Maps</div>
+    <div class="gq-row">${GMAPS_Q.map(([ic, th, q, c]) =>
+      `<a class="gq-btn" style="--c:${c}" target="_blank" rel="noopener" href="${url(q)}"><span>${ic}</span>${th}</a>`).join('')}</div>
+  </div>`;
+}
+
 /* ---------------- around me (live list that follows the GPS) ---------------- */
 const AROUND = ['sights', 'food', 'cafe', 'mart', 'market', 'health', 'fuel', 'hotel'];
 const AROUND_MOVE_M = 300;      // reload the list after walking this far...
@@ -943,6 +959,7 @@ function openAround() {
       <button class="icon" data-act="closeAround" aria-label="ปิด">✕</button>
     </div>
     <div class="tabs" style="margin-top:10px">${AROUND.map((k) => `<button data-cat="${k}" style="--c:${CATS[k].color}">${CATS[k].icon} ${CATS[k].label}</button>`).join('')}</div>
+    ${gmapsShortcuts(here.lat, here.lng)}
     <div class="tabs-title" id="aroundCount"></div>
     <div id="nearby"></div>
     <div class="row" style="margin-top:6px"><button class="primary" data-act="pinHere">📍 ปักหมุดตรงนี้</button></div>

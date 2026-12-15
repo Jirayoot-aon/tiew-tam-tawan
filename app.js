@@ -398,9 +398,71 @@ async function pinsFromPhotos(files) {
 }
 
 /* ---------------- search box ---------------- */
-// Nominatim forbids search-as-you-type, so places are searched on Enter / 🔎; our own pins filter live.
+// While typing: our own pins + Photon (made for search-as-you-type, forgives typos/half words).
+// On Enter / 🔎: Nominatim too (better Thai names; it forbids search-as-you-type). Pasted coords/links pin directly.
 const results = $('#results');
-let searchSeq = 0, searchMarker = null, searchHits = [];
+let searchSeq = 0, searchMarker = null, searchHits = [], typeTimer = null;
+const ZOOM_OUT_TYPES = ['city', 'town', 'administrative', 'state', 'country', 'island', 'county', 'district', 'province', 'region', 'municipality'];
+
+// "13.7437, 100.4889", "13.7437 100.4889", or a Google/Apple/OSM maps link with coordinates in it
+function parseCoords(q) {
+  const s = q.trim();
+  const ok = (lat, lng) => Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
+  let m = s.match(/^(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)$/);
+  if (m && ok(+m[1], +m[2])) return { lat: +m[1], lng: +m[2], name: '' };
+  if (!/^https?:\/\//i.test(s)) return null;
+  let name = '';
+  try { name = decodeURIComponent((s.match(/\/place\/([^/@]+)/) || [])[1] || '').replace(/\+/g, ' '); } catch { /* bad escape */ }
+  m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) // exact place position in long Google links
+    || s.match(/[?&](?:q|query|ll|destination|daddr|center|mlat)=(-?\d+\.\d+)(?:,|%2C|&mlon=)(-?\d+\.\d+)/i)
+    || s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/)
+    || s.match(/#map=\d+\/(-?\d+\.\d+)\/(-?\d+\.\d+)/);
+  return m && ok(+m[1], +m[2]) ? { lat: +m[1], lng: +m[2], name } : null;
+}
+const isShortLink = (q) => /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(q.trim());
+
+async function photonSearch(q) {
+  const c = map.getCenter();
+  const j = await fetchJSON(`https://photon.komoot.io/api/?${new URLSearchParams({ q, limit: 8, lat: c.lat.toFixed(3), lon: c.lng.toFixed(3) })}`, undefined, 8000);
+  return (j.features || []).map((f) => {
+    const p = f.properties, [lng, lat] = f.geometry.coordinates;
+    const where = [p.district || p.locality, p.city || p.county, p.state, p.country].filter(Boolean);
+    const e = p.extent; // [minLon, maxLat, maxLon, minLat]
+    return {
+      name: p.name || where[0] || q, local: '', lat, lng, cc: (p.countrycode || '').toUpperCase(),
+      icon: RES_IC[p.osm_value] || '📍',
+      sub: [KIND_TH[p.osm_value] || '', [...new Set(where)].slice(0, 3).join(', ')].filter(Boolean).join(' · '),
+      box: e ? [e[3], e[1], e[0], e[2]] : null, zoomOut: ZOOM_OUT_TYPES.includes(p.osm_value) || ZOOM_OUT_TYPES.includes(p.type),
+    };
+  });
+}
+async function nominatimSearch(q, isStale) {
+  const b = map.getBounds(); // prefer places near what's on screen, but search the whole world
+  const list = await nomiQueued('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
+    format: 'jsonv2', q, limit: 8, namedetails: 1, addressdetails: 1, 'accept-language': 'th,en',
+    viewbox: [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map((x) => Math.max(-180, Math.min(180, x)).toFixed(4)).join(','),
+  }), isStale);
+  return list.map((r) => {
+    const n = r.namedetails || {}, a = r.address || {};
+    const name = n['name:th'] || n['name:en'] || r.name || r.display_name.split(',')[0];
+    const where = [a.suburb || a.city_district, a.city || a.town || a.village || a.county, a.state, a.country].filter(Boolean);
+    return {
+      name, local: r.name && r.name !== name ? r.name : '', lat: +r.lat, lng: +r.lon, cc: (a.country_code || '').toUpperCase(),
+      icon: RES_IC[r.type] || RES_IC[r.category] || '📍',
+      sub: [KIND_TH[r.type] || '', [...new Set(where)].slice(0, 3).join(', ')].filter(Boolean).join(' · '),
+      box: r.boundingbox, zoomOut: ZOOM_OUT_TYPES.includes(r.type) || r.addresstype === 'city',
+    };
+  });
+}
+// Nominatim first (Thai names), then Photon's extras that aren't the same place
+function mergePlaces(a, b) {
+  const out = [...a];
+  for (const p of b) {
+    if (!out.some((o) => distM(o.lat, o.lng, p.lat, p.lng) < 60 || (distM(o.lat, o.lng, p.lat, p.lng) < 400
+      && [o.name, o.local].some((n) => n && n.toLowerCase() === p.name.toLowerCase())))) out.push(p);
+  }
+  return out.slice(0, 12);
+}
 const RES_IC = { restaurant: '🍜', fast_food: '🍔', cafe: '☕', hotel: '🛏️', hostel: '🛏️', guest_house: '🛏️', museum: '🏛️', attraction: '🏛️',
   place_of_worship: '🛕', temple: '🛕', park: '🌳', viewpoint: '🌄', station: '🚉', mall: '🛍️', marketplace: '🧺', city: '🏙️', town: '🏘️',
   village: '🏡', administrative: '🗺️', aerodrome: '✈️', beach: '🏖️', peak: '⛰️', island: '🏝️', zoo: '🦒', aquarium: '🐠' };
@@ -410,33 +472,58 @@ async function ownPinHits(q) {
   if (!s) return [];
   return (await dbAll('pins')).filter((p) => [p.name, p.area, p.country, p.note].some((x) => (x || '').toLowerCase().includes(s))).slice(0, 5);
 }
-function renderResults(pins, places, state) {
-  searchHits = places;
+function renderResults(pins, places, state, q = '') {
+  const co = parseCoords(q);
+  searchHits = co ? [{ name: co.name || 'ตำแหน่งจากพิกัด', noName: !co.name, local: '', lat: co.lat, lng: co.lng, sub: `${co.lat.toFixed(5)}, ${co.lng.toFixed(5)}`, icon: '🎯' }, ...places] : places;
   const rows = [];
+  if (co) {
+    rows.push('<div class="res-head">🎯 จากพิกัด/ลิงก์ที่วาง</div>');
+    rows.push(`<button class="res" data-resplace="0"><span class="res-ic">🎯</span><span><div class="res-nm">${esc(searchHits[0].name)}</div>
+      <div class="res-sub">${esc(searchHits[0].sub)} · แตะเพื่อไปดูและปักหมุด</div></span></button>`);
+  } else if (isShortLink(q)) {
+    rows.push(`<p class="muted">ลิงก์แชร์แบบสั้นของ Google แอปเปิดดูข้างในไม่ได้ 😢<br>ใน Google Maps ให้<b>กดค้างตรงร้าน</b> แล้วก๊อปตัวเลขพิกัด (เช่น 13.7437, 100.4889) มาวางแทนนะ</p>`);
+  }
+  const off = co ? 1 : 0;
   if (pins.length) {
     rows.push('<div class="res-head">📍 หมุดของเรา</div>');
     pins.forEach((p) => rows.push(`<button class="res" data-respin="${esc(p.id)}"><span class="res-ic">${flag(p.cc) || '📍'}</span>
       <span><div class="res-nm">${esc(p.name)}</div><div class="res-sub">${esc([p.area, p.country].filter(Boolean).join(', '))}</div></span></button>`));
   }
-  if (state === 'loading') rows.push('<p class="muted"><span class="spin">🔎</span> กำลังค้นหา...</p>');
-  else if (state === 'hint') rows.push('<p class="muted">กด 🔎 หรือ Enter เพื่อค้นสถานที่ทั่วโลก</p>');
-  else if (state === 'error') rows.push('<p class="muted">ค้นไม่ได้ (เน็ตไม่ดี?) ลองอีกครั้งนะ</p>');
-  else if (places.length) {
+  if (places.length) {
     rows.push('<div class="res-head">🌏 สถานที่</div>');
-    places.forEach((r, i) => rows.push(`<button class="res" data-resplace="${i}"><span class="res-ic">${r.icon}</span>
+    places.forEach((r, i) => rows.push(`<button class="res" data-resplace="${i + off}"><span class="res-ic">${r.icon}</span>
       <span><div class="res-nm">${esc(r.name)}</div><div class="res-sub">${esc(r.sub)}</div></span></button>`));
-  } else if (state === 'done') rows.push('<p class="muted">ไม่เจอ ลองพิมพ์ชื่อภาษาอังกฤษ หรือเติมชื่อเมือง เช่น "Ichiran Shibuya"</p>');
+  }
+  if (state === 'loading') rows.push('<p class="muted"><span class="spin">🔎</span> กำลังค้นหา...</p>');
+  else if (state === 'error' && !places.length) rows.push('<p class="muted">ค้นไม่ได้ (เน็ตไม่ดี?) ลองอีกครั้งนะ</p>');
+  else if (state === 'typing' && !co) rows.push('<p class="muted">ยังไม่เจอ? กด 🔎 หรือ Enter ให้ค้นละเอียดขึ้น</p>');
+  else if (state === 'done' && !places.length && !co && !isShortLink(q)) rows.push('<p class="muted">ไม่เจอในข้อมูลแผนที่ฟรี ลองพิมพ์ชื่อภาษาอังกฤษ หรือเติมชื่อเมือง</p>');
+  if (q.trim() && !co && !isShortLink(q)) {
+    const c = map.getCenter();
+    rows.push(`<a class="res res-g" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(q.trim())}/@${c.lat.toFixed(4)},${c.lng.toFixed(4)},14z">
+      <span class="res-ic">🔎</span><span><div class="res-nm">ค้น “${esc(q.trim())}” ใน Google Maps</div>
+      <div class="res-sub">เจอแล้วกดค้างตรงร้าน → ก๊อปพิกัด → มาวางในช่องนี้เพื่อปักหมุด</div></span></a>`);
+  }
   results.innerHTML = rows.join('');
   results.classList.toggle('hidden', !rows.length);
 }
 
 $('#q').addEventListener('input', async (e) => {
-  searchSeq++;
+  const seq = ++searchSeq;
   const q = e.target.value;
+  clearTimeout(typeTimer);
   if (!q.trim()) { results.classList.add('hidden'); return; }
-  const seq = searchSeq;
   const pins = await ownPinHits(q);
-  if (seq === searchSeq) renderResults(pins, [], 'hint');
+  if (seq !== searchSeq) return;
+  const quiet = parseCoords(q) || isShortLink(q) || q.trim().length < 2;
+  renderResults(pins, [], quiet ? 'done' : 'loading', q);
+  if (quiet) return;
+  typeTimer = setTimeout(async () => {
+    try {
+      const places = await photonSearch(q.trim());
+      if (seq === searchSeq) renderResults(pins, places, 'typing', q);
+    } catch { if (seq === searchSeq) renderResults(pins, [], 'typing', q); }
+  }, 350);
 });
 $('#q').addEventListener('focus', () => { stopSpin(); if ($('#q').value.trim() && results.innerHTML) results.classList.remove('hidden'); });
 $('#searchForm').addEventListener('submit', async (e) => {
@@ -444,29 +531,16 @@ $('#searchForm').addEventListener('submit', async (e) => {
   const q = $('#q').value.trim();
   if (!q) return;
   const seq = ++searchSeq;
+  clearTimeout(typeTimer);
   const pins = await ownPinHits(q);
-  renderResults(pins, [], 'loading');
-  const b = map.getBounds(); // prefer places near what's on screen, but search the whole world
-  const url = 'https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
-    format: 'jsonv2', q, limit: 8, namedetails: 1, addressdetails: 1, 'accept-language': 'th,en',
-    viewbox: [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map((x) => Math.max(-180, Math.min(180, x)).toFixed(4)).join(','),
-  });
-  try {
-    const list = await nomiQueued(url, () => seq !== searchSeq);
-    if (seq !== searchSeq) return;
-    const places = list.map((r) => {
-      const n = r.namedetails || {}, a = r.address || {};
-      const name = n['name:th'] || n['name:en'] || r.name || r.display_name.split(',')[0];
-      const where = [a.suburb || a.city_district, a.city || a.town || a.village || a.county, a.state, a.country].filter(Boolean);
-      return {
-        name, local: r.name && r.name !== name ? r.name : '', lat: +r.lat, lng: +r.lon, cc: (a.country_code || '').toUpperCase(),
-        icon: RES_IC[r.type] || RES_IC[r.category] || '📍',
-        sub: [KIND_TH[r.type] || '', [...new Set(where)].slice(0, 3).join(', ')].filter(Boolean).join(' · '),
-        box: r.boundingbox, zoomOut: ['city', 'town', 'administrative', 'state', 'country', 'island'].includes(r.type) || r.addresstype === 'city',
-      };
-    });
-    renderResults(pins, places, 'done');
-  } catch (err) { if (err.message !== 'stale' && seq === searchSeq) renderResults(pins, [], 'error'); }
+  const co = parseCoords(q);
+  if (co) { renderResults(pins, [], 'done', q); showSearchPlace(searchHits[0]); results.classList.add('hidden'); $('#q').blur(); return; }
+  if (isShortLink(q)) { renderResults(pins, [], 'done', q); return; }
+  renderResults(pins, [], 'loading', q);
+  const [nomi, pho] = await Promise.allSettled([nominatimSearch(q, () => seq !== searchSeq), photonSearch(q)]);
+  if (seq !== searchSeq) return;
+  const places = mergePlaces(nomi.value || [], pho.value || []);
+  renderResults(pins, places, nomi.status === 'rejected' && pho.status === 'rejected' ? 'error' : 'done', q);
 });
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.search, .results')) results.classList.add('hidden');
@@ -513,7 +587,7 @@ function showSearchPlace(r) {
   el.querySelector('[data-sp-pin]').addEventListener('click', async () => {
     searchMarker?.remove(); searchMarker = null;
     $('#q').value = '';
-    await createPin(r.lat, r.lng, r.zoomOut ? null : r.name);
+    await createPin(r.lat, r.lng, r.zoomOut || r.noName ? null : r.name); // bare coordinates: let reverse geocoding name it
   });
 }
 

@@ -773,6 +773,7 @@ body.addEventListener('click', async (e) => {
   if (act === 'addExp') addExpense();
   if (act === 'closeAround') { aroundDismissed = true; closeSheet(); }
   if (act === 'pinHere' && here) createPin(here.lat, here.lng);
+  if (act === 'ghostHere') Game.checkIn();
   if (act === 'phrases') openPhrases(current.pin ? langFor(current.pin.cc) : null, current.pin?.id);
   if (act === 'back') { if (current?.backPin) openPin(current.backPin); else openList(); }
   if (act === 'newTrip') { if (await newTrip()) openList(); }
@@ -1279,7 +1280,8 @@ function openAround() {
     ${gmapsShortcuts(here.lat, here.lng)}
     <div class="tabs-title" id="aroundCount"></div>
     <div id="nearby"></div>
-    <div class="row" style="margin-top:6px"><button class="primary" data-act="pinHere">📍 ปักหมุดตรงนี้</button></div>
+    <div class="row" style="margin-top:6px"><button class="primary" data-act="pinHere">📍 ปักหมุดตรงนี้</button>
+      <button class="ghost" data-act="ghostHere">🎮 หาภูตตรงนี้</button></div>
     <p class="note">รายการอัปเดตเองเมื่อเดินไปได้ราว 300 ม. · ดาว รีวิว และราคา กดดูใน Google Maps</p>`;
   showSheet();
   sheet.classList.add('half');
@@ -1477,6 +1479,7 @@ $('#routeChip').addEventListener('click', clearRoute);
 
 /* ---------------- trip book (all pins, grouped by trip) + backup ---------------- */
 $('#btnList').addEventListener('click', openList);
+$('#btnGame').addEventListener('click', () => { stopSpin(); Game.open(); });
 async function openList() {
   stopSpin();
   if (current) current.urls.forEach(URL.revokeObjectURL);
@@ -1558,7 +1561,7 @@ async function exportAll() {
   const photos = await Promise.all((await dbAll('photos')).map(async (p) => ({ ...p, blob: await blobToDataURL(p.blob), thumb: await blobToDataURL(p.thumb) })));
   const file = new Blob([JSON.stringify({
     app: 'travel-pins', v: 2, exported: Date.now(), pins, photos,
-    expenses: await dbAll('expenses'), trips: await dbAll('trips'),
+    expenses: await dbAll('expenses'), trips: await dbAll('trips'), game: Game.exportData(),
   })], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
@@ -1575,6 +1578,7 @@ async function importAll(file) {
     for (const p of data.pins) await dbPut('pins', p);
     for (const t of data.trips || []) await dbPut('trips', t);
     for (const x of data.expenses || []) await dbPut('expenses', x);
+    if (data.game) Game.importData(data.game);
     for (const ph of data.photos) {
       await dbPut('photos', { ...ph, blob: await (await fetch(ph.blob)).blob(), thumb: await (await fetch(ph.thumb)).blob() });
     }

@@ -1,0 +1,1070 @@
+/* เที่ยวไปตามตะวัน บุกบั่นไปตามลม — travel pins with photos, nearby places, currency and directions.
+   Free version: OpenStreetMap data, everything stored on the phone (IndexedDB). */
+'use strict';
+
+const $ = (s) => document.querySelector(s);
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------------- storage (IndexedDB) ---------------- */
+let db;
+function openDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('travel-pins', 2);
+    r.onupgradeneeded = (ev) => {
+      const d = r.result;
+      if (ev.oldVersion < 1) {
+        d.createObjectStore('pins', { keyPath: 'id' });
+        d.createObjectStore('photos', { keyPath: 'id' }).createIndex('pinId', 'pinId');
+      }
+      if (ev.oldVersion < 2) {
+        d.createObjectStore('expenses', { keyPath: 'id' }).createIndex('pinId', 'pinId');
+        d.createObjectStore('trips', { keyPath: 'id' });
+      }
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+const store = (name, mode = 'readonly') => db.transaction(name, mode).objectStore(name);
+const done = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const dbAll = (s) => done(store(s).getAll());
+const dbGet = (s, k) => done(store(s).get(k));
+const dbPut = (s, v) => done(store(s, 'readwrite').put(v));
+const dbDel = (s, k) => done(store(s, 'readwrite').delete(k));
+const photosOf = (pinId) => done(store('photos').index('pinId').getAll(pinId)).then((a) => a.sort((x, y) => x.created - y.created));
+const expensesOf = (pinId) => done(store('expenses').index('pinId').getAll(pinId)).then((a) => a.sort((x, y) => x.created - y.created));
+// The trip new pins go into (picked in the pin sheet or the trip book).
+const activeTrip = { get: () => localStorage.getItem('activeTrip') || '', set: (id) => localStorage.setItem('activeTrip', id || '') };
+
+/* ---------------- small helpers ---------------- */
+let toastTimer;
+function toast(msg, ms = 2200) {
+  const t = $('#toast');
+  t.innerHTML = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  if (ms) toastTimer = setTimeout(() => t.classList.add('hidden'), ms);
+}
+function distM(lat1, lng1, lat2, lng2) {
+  const R = 6371000, r = (x) => (x * Math.PI) / 180;
+  const a = Math.sin(r(lat2 - lat1) / 2) ** 2 + Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.sin(r(lng2 - lng1) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} ม.` : `${(m / 1000).toFixed(1)} กม.`);
+function travelHint(m) {
+  const road = m * 1.3; // straight line → rough street distance
+  if (road < 2500) return `เดินราว ${Math.max(1, Math.round(road / 75))} นาที`;
+  return `รถราว ${Math.max(3, Math.round(road / 350))} นาที`;
+}
+const fmtDate = (t) => new Date(t).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
+const flag = (cc) => (cc && cc.length === 2 ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : '🌐');
+
+const gmapsDir = (lat, lng, mode) => `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=${mode}`;
+const gmapsReview = (name, area) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([name, area].filter(Boolean).join(' '))}`;
+function travelChips(lat, lng) {
+  return [
+    ['walking', '🚶 เดิน'],
+    ['transit', '🚆 รถไฟ/รถเมล์'],
+    ['driving', '🚗 รถ/แท็กซี่'],
+    ['bicycling', '🚲 จักรยาน'],
+  ].map(([m, l]) => `<a class="chip" target="_blank" rel="noopener" href="${gmapsDir(lat, lng, m)}">${l}</a>`).join('');
+}
+
+async function fetchJSON(url, opts, timeoutMs = 20000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { ...opts, signal: ctl.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+
+/* ---------------- map ---------------- */
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  center: [100.5, 13.75],
+  zoom: 1.6,
+  attributionControl: { compact: true },
+});
+// Candy colours for a cartoon-looking map.
+const CARTOON = {
+  background: ['background-color', '#fff4d6'],
+  water: ['fill-color', '#6ec6ff'],
+  waterway_river: ['line-color', '#6ec6ff'],
+  waterway_other: ['line-color', '#6ec6ff'],
+  park: ['fill-color', '#a8e6a1'],
+  landcover_wood: ['fill-color', '#8fd98b'],
+  landcover_grass: ['fill-color', '#c4f0b5'],
+  landcover_sand: ['fill-color', '#ffe59e'],
+  landcover_ice: ['fill-color', '#ffffff'],
+  landuse_residential: ['fill-color', '#ffe9d6'],
+};
+map.on('style.load', () => {
+  map.setProjection({ type: 'globe' });
+  for (const [id, [prop, val]] of Object.entries(CARTOON)) {
+    if (map.getLayer(id)) { try { map.setPaintProperty(id, prop, val); } catch { /* layer type changed upstream */ } }
+  }
+});
+map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
+map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false }), 'top-right');
+
+// Slowly spin the globe until the user touches it.
+let spinning = true;
+function spin() {
+  if (!spinning) return;
+  if (map.getZoom() < 3 && !map.isMoving()) {
+    const c = map.getCenter();
+    c.lng -= 0.12;
+    map.jumpTo({ center: c });
+  }
+  requestAnimationFrame(spin);
+}
+const stopSpin = () => { spinning = false; };
+['mousedown', 'touchstart', 'wheel'].forEach((ev) => map.getCanvasContainer().addEventListener(ev, stopSpin, { passive: true }));
+
+const pinMarkers = new Map();
+async function addPinMarker(pin) {
+  pinMarkers.get(pin.id)?.remove();
+  const el = document.createElement('div');
+  el.className = 'pin';
+  const first = (await photosOf(pin.id))[0];
+  el.innerHTML = first ? `<img src="${URL.createObjectURL(first.thumb)}" alt="">` : '<span>📍</span>';
+  el.addEventListener('click', (e) => { e.stopPropagation(); stopSpin(); openPin(pin.id); });
+  pinMarkers.set(pin.id, new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([pin.lng, pin.lat]).addTo(map));
+}
+async function updateCount() {
+  const n = (await dbAll('pins')).length;
+  $('#pinCount').textContent = n ? `· ${n} ที่` : '';
+  $('#hello').classList.toggle('hidden', n > 0 || !sheet.classList.contains('hidden'));
+  const t = activeTrip.get() ? await dbGet('trips', activeTrip.get()) : null;
+  $('#tripNow').textContent = t ? `✈️ ${t.name}` : '';
+  $('#tripNow').classList.toggle('hidden', !t);
+}
+
+/* ---------------- creating pins ---------------- */
+function getPosition() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('no-geo'));
+    navigator.geolocation.getCurrentPosition(
+      (p) => res({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      rej,
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }
+    );
+  });
+}
+
+async function reverseGeocode(lat, lng) {
+  const j = await fetchJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&namedetails=1&accept-language=th,en`);
+  const a = j.address || {}, n = j.namedetails || {};
+  // A name in kanji/hangul etc. is hard to read: fall back to the district name, which comes in Thai/English.
+  const readable = (s) => s && /[฀-๿a-zA-Z]/.test(s);
+  const area = [a.suburb, a.quarter, a.neighbourhood, a.city_district, a.city, a.town].find(readable);
+  return {
+    name: n['name:th'] || n['name:en'] || (readable(j.name) ? j.name : area) || j.name || a.tourism || a.amenity || a.attraction || a.road || a.neighbourhood || a.suburb || a.city || a.town || a.village || (j.display_name || '').split(',')[0] || 'สถานที่ใหม่',
+    area: a.city || a.town || a.village || a.county || a.state || '',
+    country: a.country || '',
+    cc: (a.country_code || '').toUpperCase(),
+  };
+}
+
+async function createPin(lat, lng) {
+  const pin = { id: uid(), lat, lng, created: Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: activeTrip.get() };
+  toast('<span class="spin">🌏</span> กำลังดูว่าที่นี่คือที่ไหน...', 0);
+  try { Object.assign(pin, await reverseGeocode(lat, lng)); } catch { /* offline: keep defaults */ }
+  await dbPut('pins', pin);
+  await addPinMarker(pin);
+  updateCount();
+  toast('ปักหมุดแล้ว 📍');
+  map.flyTo({ center: [lng, lat], zoom: 15, speed: 1.4 });
+  openPin(pin.id);
+}
+
+$('#btnPinHere').addEventListener('click', async () => {
+  stopSpin();
+  toast('<span class="spin">📡</span> กำลังหาตำแหน่ง...', 0);
+  try {
+    const p = await getPosition();
+    await createPin(p.lat, p.lng);
+  } catch (e) {
+    toast(e && e.code === 1
+      ? 'ยังไม่ได้อนุญาตตำแหน่ง — เปิดสิทธิ์ Location ให้เบราว์เซอร์ก่อนนะ'
+      : 'หาตำแหน่งไม่เจอ ลองอีกครั้ง หรือใช้ 🎯 ปักบนแผนที่', 4500);
+  }
+});
+
+$('#btnPick').addEventListener('click', () => {
+  stopSpin();
+  closeSheet();
+  $('#cross').classList.remove('hidden');
+  $('#pickBar').classList.remove('hidden');
+  $('#fabs').classList.add('hidden');
+  $('#hello').classList.add('hidden');
+});
+function endPick() {
+  $('#cross').classList.add('hidden');
+  $('#pickBar').classList.add('hidden');
+  $('#fabs').classList.remove('hidden');
+  updateCount();
+}
+$('#pickCancel').addEventListener('click', endPick);
+$('#pickOk').addEventListener('click', () => {
+  const c = map.getCenter();
+  endPick();
+  createPin(c.lat, c.lng);
+});
+
+/* ---------------- bottom sheet ---------------- */
+const sheet = $('#sheet');
+const body = $('#sheetBody');
+let current = null; // { pin, photos, urls }
+
+function showSheet() { body.scrollTop = 0; sheet.classList.remove('hidden', 'mini'); $('#fabs').classList.add('hidden'); $('#hello').classList.add('hidden'); }
+function closeSheet() {
+  sheet.classList.add('hidden');
+  $('#fabs').classList.remove('hidden');
+  updateCount();
+  clearPois();
+  if (current) current.urls.forEach(URL.revokeObjectURL);
+  current = null;
+}
+$('#grab').addEventListener('click', () => sheet.classList.toggle('mini'));
+
+async function openPin(id) {
+  const pin = await dbGet('pins', id);
+  if (!pin) return;
+  if (current) current.urls.forEach(URL.revokeObjectURL);
+  clearPois();
+  current = { pin, photos: await photosOf(id), urls: [] };
+  const trips = (await dbAll('trips')).sort((a, b) => b.created - a.created);
+  const lang = langFor(pin.cc);
+  body.innerHTML = `
+    <div class="head">
+      <div class="ttl">
+        <input id="pinName" value="${esc(pin.name)}" aria-label="ชื่อสถานที่">
+        <div class="sub">${flag(pin.cc)} ${esc([pin.area, pin.country].filter(Boolean).join(', ') || `${pin.lat.toFixed(4)}, ${pin.lng.toFixed(4)}`)} · ${fmtDate(pin.created)}</div>
+        <label class="trip-pick">📖 <select id="pinTrip">
+          <option value="">ยังไม่อยู่ในทริปไหน</option>
+          ${trips.map((t) => `<option value="${t.id}" ${t.id === pin.tripId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+          <option value="__new">➕ เริ่มทริปใหม่...</option>
+        </select></label>
+      </div>
+      <button class="icon" data-act="close" aria-label="ปิด">✕</button>
+    </div>
+
+    <h3>📷 รูปของเรา <small id="photoCount"></small></h3>
+    <div class="photos" id="photos"></div>
+
+    <h3>📝 บันทึก</h3>
+    <textarea id="pinNote" placeholder="กินอะไร เจออะไร อยากจำอะไร...">${esc(pin.note)}</textarea>
+
+    <h3>💰 ค่าใช้จ่ายที่นี่ <small id="expTotal"></small></h3>
+    <div class="card exp">
+      <div class="exp-cats">${Object.entries(EXP_CATS).map(([k, [ic, l]], i) =>
+        `<label><input type="radio" name="expCat" value="${k}" ${i === 0 ? 'checked' : ''}><span>${ic} ${l}</span></label>`).join('')}</div>
+      <div class="exp-form">
+        <input id="expAmt" type="number" inputmode="decimal" placeholder="เท่าไหร่" min="0" step="any">
+        <select id="expCur">${[...new Set([currencyOf(pin.cc) || 'THB', 'THB', 'USD'])].map((c) => `<option>${c}</option>`).join('')}</select>
+        <input id="expNote" placeholder="ซื้ออะไร (ไม่ใส่ก็ได้)">
+        <button class="primary" data-act="addExp">＋ จด</button>
+      </div>
+      <div id="expList"></div>
+    </div>
+
+    <h3>✨ ใกล้ๆ ที่นี่</h3>
+    ${[[1, 'เที่ยว & กิน'], [2, 'ของจำเป็น']].map(([g, title]) => `
+      <div class="tabs-title">${title}</div>
+      <div class="tabs">${Object.entries(CATS).filter(([, c]) => c.group === g)
+        .map(([k, c]) => `<button data-cat="${k}" style="--c:${c.color}">${c.icon} ${c.label}</button>`).join('')}</div>`).join('')}
+    <div id="nearby"></div>
+    <p class="note">ข้อมูลสถานที่จาก OpenStreetMap · ดาวรีวิวและราคาที่พักดูต่อใน Google Maps / Booking</p>
+
+    <div class="duo">
+      <div><h3>⛅ อากาศ</h3><div id="weather" class="card">กำลังโหลด...</div></div>
+      <div><h3>💱 ค่าเงิน</h3><div id="currency" class="card">กำลังโหลด...</div></div>
+    </div>
+
+    <h3>🗣️ พูดภาษาท้องถิ่น</h3>
+    ${lang ? `<button class="card phrase-open" data-act="phrases">
+        <span class="big">${lang.flag} ประโยคใช้บ่อยภาษา${lang.name}</span>
+        <span class="muted">ขอบคุณ · ห้องน้ำอยู่ไหน · เท่าไหร่ · ไม่เผ็ด · กดฟังเสียงได้ 🔊</span></button>`
+      : '<div class="card muted">อยู่ไทย พูดไทยได้เลย 😄 (เปิดประโยคภาษาอื่นได้จาก 📚)</div>'}
+
+    <h3>🧭 ไปที่นี่ยังไง</h3>
+    <div class="row">${travelChips(pin.lat, pin.lng)}</div>
+
+    <h3>🆘 เบอร์ฉุกเฉิน</h3>
+    <div class="card">${emergencyHTML(pin.cc)}</div>
+
+    <button class="danger" data-act="delete">ลบหมุดนี้</button>`;
+  renderPhotos();
+  renderExpenses();
+  showSheet();
+  loadCurrency(pin.cc);
+  loadWeather(pin);
+  selectCat('sights');
+
+  $('#pinName').addEventListener('change', async (e) => {
+    pin.name = e.target.value.trim() || 'สถานที่ไม่มีชื่อ';
+    await dbPut('pins', pin);
+  });
+  $('#pinNote').addEventListener('change', async (e) => {
+    pin.note = e.target.value;
+    await dbPut('pins', pin);
+    toast('บันทึกแล้ว ✓', 1200);
+  });
+  $('#pinTrip').addEventListener('change', async (e) => {
+    let tripId = e.target.value;
+    if (tripId === '__new') {
+      tripId = await newTrip();
+      if (!tripId) { e.target.value = pin.tripId || ''; return; }
+      const t = await dbGet('trips', tripId);
+      e.target.querySelector('option[value="__new"]').insertAdjacentHTML('beforebegin', `<option value="${t.id}">${esc(t.name)}</option>`);
+      e.target.value = tripId;
+    }
+    pin.tripId = tripId;
+    await dbPut('pins', pin);
+    if (tripId) activeTrip.set(tripId);
+    updateCount();
+    toast(tripId ? 'ย้ายเข้าทริปแล้ว ✓ หมุดใหม่จะเข้าทริปนี้ด้วย' : 'เอาออกจากทริปแล้ว', 2500);
+  });
+}
+
+body.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act],[data-cat],[data-photo],[data-fly],[data-pin],[data-say],[data-big],[data-delexp],[data-route],[data-renametrip],[data-deltrip],[data-usetrip]');
+  if (!btn) return;
+  if (btn.dataset.cat) return selectCat(btn.dataset.cat);
+  if (btn.dataset.photo) return openViewer(+btn.dataset.photo);
+  if (btn.dataset.pin) { const p = await dbGet('pins', btn.dataset.pin); map.flyTo({ center: [p.lng, p.lat], zoom: 14 }); return openPin(p.id); }
+  if (btn.dataset.fly) return flyToPoi(btn.dataset.fly);
+  if (btn.dataset.say) return speak(+btn.dataset.say);
+  if (btn.dataset.big) return showBig(+btn.dataset.big);
+  if (btn.dataset.delexp) return deleteExpense(btn.dataset.delexp);
+  if (btn.dataset.route !== undefined) return showRoute(btn.dataset.route);
+  if (btn.dataset.renametrip) return renameTrip(btn.dataset.renametrip);
+  if (btn.dataset.deltrip) return deleteTrip(btn.dataset.deltrip);
+  if (btn.dataset.usetrip) { activeTrip.set(btn.dataset.usetrip); updateCount(); toast('หมุดใหม่จะเข้าทริปนี้ ✓'); return openList(); }
+  const act = btn.dataset.act;
+  if (act === 'close') closeSheet();
+  if (act === 'delete') deletePin();
+  if (act === 'addExp') addExpense();
+  if (act === 'phrases') openPhrases(current.pin ? langFor(current.pin.cc) : null, current.pin?.id);
+  if (act === 'back') { if (current?.backPin) openPin(current.backPin); else openList(); }
+  if (act === 'newTrip') { if (await newTrip()) openList(); }
+  if (act === 'export') exportAll();
+  if (act === 'import') $('#importFile').click();
+});
+body.addEventListener('change', (e) => {
+  if (e.target.id === 'addPhoto' && e.target.files.length) addPhotos([...e.target.files]);
+  if (e.target.id === 'importFile' && e.target.files[0]) importAll(e.target.files[0]);
+  if (e.target.id === 'langPick') openPhrases(LANGS[e.target.value], current?.backPin);
+});
+body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target.id === 'expAmt' || e.target.id === 'expNote')) addExpense(); });
+
+async function deletePin() {
+  const { pin, photos } = current;
+  if (!confirm(`ลบ “${pin.name}” และรูป ${photos.length} รูปในหมุดนี้? (กู้คืนไม่ได้)`)) return;
+  for (const p of photos) await dbDel('photos', p.id);
+  for (const x of await expensesOf(pin.id)) await dbDel('expenses', x.id);
+  await dbDel('pins', pin.id);
+  pinMarkers.get(pin.id)?.remove();
+  pinMarkers.delete(pin.id);
+  closeSheet();
+  updateCount();
+  toast('ลบแล้ว');
+}
+
+/* ---------------- photos ---------------- */
+function renderPhotos() {
+  const { photos } = current;
+  $('#photoCount').textContent = photos.length ? `${photos.length} รูป` : '';
+  $('#photos').innerHTML = photos.map((p, i) => {
+    const u = URL.createObjectURL(p.thumb);
+    current.urls.push(u);
+    return `<button class="ph" data-photo="${i}"><img src="${u}" alt=""></button>`;
+  }).join('') + `<label class="ph add">＋<span>เพิ่มรูป</span><input type="file" id="addPhoto" accept="image/*" multiple hidden></label>`;
+}
+
+async function resizeImage(file, max, quality) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s);
+    c.height = Math.round(img.naturalHeight * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((r) => c.toBlob(r, 'image/jpeg', quality));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function addPhotos(files) {
+  const pin = current.pin;
+  let ok = 0;
+  for (const [i, f] of files.entries()) {
+    toast(`<span class="spin">📷</span> กำลังบันทึกรูป ${i + 1}/${files.length}`, 0);
+    try {
+      const ph = { id: uid(), pinId: pin.id, created: Date.now(), blob: await resizeImage(f, 2000, 0.86), thumb: await resizeImage(f, 400, 0.8) };
+      await dbPut('photos', ph);
+      if (current && current.pin.id === pin.id) current.photos.push(ph);
+      ok++;
+    } catch { /* unreadable file: skip */ }
+  }
+  if (current && current.pin.id === pin.id) renderPhotos();
+  addPinMarker(pin);
+  toast(ok === files.length ? `เก็บรูปแล้ว ${ok} รูป ✓` : `เก็บได้ ${ok} จาก ${files.length} รูป (บางไฟล์เปิดไม่ได้)`);
+}
+
+let viewIdx = 0, viewUrl = null;
+function openViewer(i) {
+  viewIdx = (i + current.photos.length) % current.photos.length;
+  if (viewUrl) URL.revokeObjectURL(viewUrl);
+  viewUrl = URL.createObjectURL(current.photos[viewIdx].blob);
+  $('#viewerImg').src = viewUrl;
+  $('#viewer').classList.remove('hidden');
+}
+function closeViewer() { $('#viewer').classList.add('hidden'); if (viewUrl) URL.revokeObjectURL(viewUrl); viewUrl = null; }
+$('#vClose').addEventListener('click', closeViewer);
+$('#vPrev').addEventListener('click', () => openViewer(viewIdx - 1));
+$('#vNext').addEventListener('click', () => openViewer(viewIdx + 1));
+$('#vDel').addEventListener('click', async () => {
+  if (!confirm('ลบรูปนี้?')) return;
+  const [p] = current.photos.splice(viewIdx, 1);
+  await dbDel('photos', p.id);
+  closeViewer();
+  renderPhotos();
+  addPinMarker(current.pin);
+});
+let touchX = null;
+$('#viewer').addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+$('#viewer').addEventListener('touchend', (e) => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  if (Math.abs(dx) > 50) openViewer(viewIdx + (dx < 0 ? 1 : -1));
+  touchX = null;
+});
+
+/* ---------------- currency ---------------- */
+const CUR_TH = {
+  THB: 'บาท', JPY: 'เยน', KRW: 'วอน', CNY: 'หยวน', USD: 'ดอลลาร์สหรัฐ', EUR: 'ยูโร', GBP: 'ปอนด์',
+  SGD: 'ดอลลาร์สิงคโปร์', MYR: 'ริงกิต', VND: 'ดอง', LAK: 'กีบ', KHR: 'เรียล', MMK: 'จ๊าด', TWD: 'ดอลลาร์ไต้หวัน',
+  HKD: 'ดอลลาร์ฮ่องกง', MOP: 'ปาตากา', IDR: 'รูเปียห์', PHP: 'เปโซฟิลิปปินส์', INR: 'รูปี', AUD: 'ดอลลาร์ออสเตรเลีย',
+  NZD: 'ดอลลาร์นิวซีแลนด์', CHF: 'ฟรังก์สวิส', CAD: 'ดอลลาร์แคนาดา', AED: 'ดีแรห์ม', TRY: 'ลีรา', NPR: 'รูปีเนปาล',
+  LKR: 'รูปีศรีลังกา', MVR: 'รูฟิยา', BND: 'ดอลลาร์บรูไน', CZK: 'โครูนา', NOK: 'โครนนอร์เวย์', SEK: 'โครนาสวีเดน', DKK: 'โครนเดนมาร์ก',
+};
+
+// Country code → currency code (built in, so it works offline and needs no extra service).
+const COUNTRY_CUR = {
+  TH: 'THB', JP: 'JPY', KR: 'KRW', CN: 'CNY', TW: 'TWD', HK: 'HKD', MO: 'MOP', SG: 'SGD', MY: 'MYR', VN: 'VND', LA: 'LAK',
+  KH: 'KHR', MM: 'MMK', ID: 'IDR', PH: 'PHP', BN: 'BND', IN: 'INR', NP: 'NPR', LK: 'LKR', MV: 'MVR', BT: 'BTN', BD: 'BDT',
+  PK: 'PKR', MN: 'MNT', KZ: 'KZT', UZ: 'UZS', AE: 'AED', QA: 'QAR', SA: 'SAR', OM: 'OMR', BH: 'BHD', KW: 'KWD', JO: 'JOD',
+  IL: 'ILS', TR: 'TRY', EG: 'EGP', MA: 'MAD', TN: 'TND', ZA: 'ZAR', KE: 'KES', TZ: 'TZS', AU: 'AUD', NZ: 'NZD', FJ: 'FJD',
+  US: 'USD', CA: 'CAD', MX: 'MXN', BR: 'BRL', AR: 'ARS', CL: 'CLP', PE: 'PEN', CO: 'COP', CU: 'CUP',
+  GB: 'GBP', CH: 'CHF', LI: 'CHF', NO: 'NOK', SE: 'SEK', DK: 'DKK', IS: 'ISK', PL: 'PLN', CZ: 'CZK', HU: 'HUF', RO: 'RON',
+  BG: 'BGN', RS: 'RSD', BA: 'BAM', AL: 'ALL', MK: 'MKD', GE: 'GEL', AM: 'AMD', AZ: 'AZN', RU: 'RUB', UA: 'UAH', BY: 'BYN',
+  MD: 'MDL', EC: 'USD', PA: 'USD', SV: 'USD', TL: 'USD', ZW: 'USD', PR: 'USD', GU: 'USD',
+};
+const EURO = 'AT BE HR CY EE FI FR DE GR IE IT LV LT LU MT NL PT SK SI ES AD MC SM VA ME XK'.split(' ');
+const currencyOf = (cc) => COUNTRY_CUR[cc] || (EURO.includes(cc) ? 'EUR' : null);
+Object.assign(CUR_TH, {
+  BDT: 'ตากา', PKR: 'รูปีปากีสถาน', MNT: 'ทูกริก', KZT: 'เทงเก', QAR: 'ริยาลกาตาร์', SAR: 'ริยาลซาอุ', OMR: 'เรียลโอมาน',
+  ILS: 'เชเกล', EGP: 'ปอนด์อียิปต์', MAD: 'ดีแรห์มโมร็อกโก', ZAR: 'แรนด์', MXN: 'เปโซเม็กซิโก', BRL: 'เรียลบราซิล',
+  ARS: 'เปโซอาร์เจนตินา', CLP: 'เปโซชิลี', PEN: 'โซล', PLN: 'ซลอตี', HUF: 'ฟอรินต์', ISK: 'โครนาไอซ์แลนด์', RUB: 'รูเบิล',
+  GEL: 'ลารี', RON: 'เลย', BTN: 'งุลตรัม', FJD: 'ดอลลาร์ฟิจิ', KWD: 'ดีนาร์คูเวต', JOD: 'ดีนาร์จอร์แดน', UAH: 'ฮรีฟเนีย',
+});
+
+async function cached(key, ttlMs, fn) {
+  try {
+    const c = JSON.parse(localStorage.getItem(key) || 'null');
+    if (c && Date.now() - c.t < ttlMs) return c.v;
+  } catch { /* ignore */ }
+  try {
+    const v = await fn();
+    localStorage.setItem(key, JSON.stringify({ t: Date.now(), v }));
+    return v;
+  } catch (e) {
+    const c = JSON.parse(localStorage.getItem(key) || 'null');
+    if (c) return c.v; // stale is better than nothing when offline
+    throw e;
+  }
+}
+
+// rates[code] = how many `code` for 1 baht
+const getRates = () => cached('rates-THB', 6 * 36e5, () => fetchJSON('https://open.er-api.com/v6/latest/THB').then((j) => ({ rates: j.rates, at: j.time_last_update_unix })));
+async function toBaht(amount, code) {
+  if (code === 'THB') return amount;
+  try { const r = (await getRates()).rates[code]; return r ? amount / r : null; } catch { return null; }
+}
+const baht = (n) => (n == null ? '–' : `฿${Math.round(n).toLocaleString('th-TH')}`);
+
+async function loadCurrency(cc) {
+  const el = $('#currency');
+  if (!cc) { el.textContent = 'ไม่รู้ว่าอยู่ประเทศไหน (ออฟไลน์ตอนปักหมุด?)'; return; }
+  try {
+    const code = currencyOf(cc);
+    if (!code) { el.textContent = `ยังไม่มีข้อมูลค่าเงินของประเทศนี้ (${cc})`; return; }
+    const thName = CUR_TH[code] || code;
+    let sym = '';
+    try { sym = (0).toLocaleString('en', { style: 'currency', currency: code, currencyDisplay: 'narrowSymbol' }).replace(/[\d.,\s]/g, ''); } catch { /* ignore */ }
+    if (sym === code) sym = '';
+    if (code === 'THB') {
+      el.innerHTML = `<div class="big">${flag(cc)} เงินบาท (THB ฿)</div><div class="muted">อยู่ไทย ใช้เงินบาทได้เลย</div>`;
+      return;
+    }
+    const rates = await getRates();
+    const perBaht = rates.rates[code];
+    if (!perBaht) {
+      el.innerHTML = `<div class="big">${flag(cc)} ${esc(thName)} (${code} ${esc(sym)})</div><div class="muted">ยังไม่มีอัตราแลกเปลี่ยน</div>`;
+      return;
+    }
+    const bahtPer1 = 1 / perBaht;
+    const nice = (n) => n.toLocaleString('th-TH', { maximumFractionDigits: n < 1 ? 4 : 2 });
+    el.className = 'card';
+    el.innerHTML = `
+      <div class="big">${flag(cc)} ${esc(thName)} (${code} ${esc(sym)})</div>
+      <div>1 ${code} ≈ <b>${nice(bahtPer1)}</b> บาท · 100 บาท ≈ <b>${nice(100 * perBaht)}</b> ${code}</div>
+      <div class="conv"><input id="convIn" type="number" inputmode="decimal" placeholder="ราคา ${code}"> ${code} = <b id="convOut">–</b> บาท</div>
+      <div class="note">อัตราอ้างอิง อัปเดต ${new Date(rates.at * 1000).toLocaleDateString('th-TH')} (ร้านแลกเงินจริงจะต่างนิดหน่อย)</div>`;
+    $('#convIn').addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      $('#convOut').textContent = isNaN(v) ? '–' : nice(v * bahtPer1);
+    });
+  } catch {
+    el.textContent = 'โหลดข้อมูลค่าเงินไม่ได้ (ไม่มีเน็ต?)';
+  }
+}
+
+/* ---------------- weather (Open-Meteo, free, no key) ---------------- */
+function wmo(code) {
+  if (code === 0) return ['☀️', 'แดดใส'];
+  if (code <= 2) return ['🌤️', 'มีเมฆบ้าง'];
+  if (code === 3) return ['☁️', 'เมฆมาก'];
+  if (code <= 48) return ['🌫️', 'หมอก'];
+  if (code <= 57) return ['🌦️', 'ฝนปรอยๆ'];
+  if (code <= 67) return ['🌧️', 'ฝนตก'];
+  if (code <= 77) return ['❄️', 'หิมะตก'];
+  if (code <= 82) return ['🌦️', 'ฝนตกเป็นช่วงๆ'];
+  if (code <= 86) return ['🌨️', 'หิมะ'];
+  return ['⛈️', 'พายุฝนฟ้าคะนอง'];
+}
+async function loadWeather(pin) {
+  const el = $('#weather');
+  try {
+    const j = await cached(`wx-${pin.lat.toFixed(2)},${pin.lng.toFixed(2)}`, 30 * 6e4, () => fetchJSON(
+      `https://api.open-meteo.com/v1/forecast?latitude=${pin.lat}&longitude=${pin.lng}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3`));
+    if (!el.isConnected) return;
+    const [ic, txt] = wmo(j.current.weather_code);
+    const days = ['วันนี้', 'พรุ่งนี้', 'มะรืน'];
+    el.innerHTML = `<div class="wx-now"><span class="wx-ic">${ic}</span><span class="big">${Math.round(j.current.temperature_2m)}°</span></div>
+      <div>${txt}</div>
+      <div class="wx-days">${j.daily.time.map((_, i) => `<div>${days[i]} ${wmo(j.daily.weather_code[i])[0]}<br>
+        <small>${Math.round(j.daily.temperature_2m_min[i])}–${Math.round(j.daily.temperature_2m_max[i])}° · ☔${j.daily.precipitation_probability_max[i] ?? 0}%</small></div>`).join('')}</div>`;
+  } catch { if (el.isConnected) el.textContent = 'โหลดอากาศไม่ได้'; }
+}
+
+/* ---------------- emergency numbers ---------------- */
+const EMERGENCY = {
+  TH: [['ตำรวจ', '191'], ['รถพยาบาล', '1669'], ['ตำรวจท่องเที่ยว', '1155']],
+  JP: [['ตำรวจ', '110'], ['รถพยาบาล/ดับเพลิง', '119']],
+  KR: [['ตำรวจ', '112'], ['รถพยาบาล/ดับเพลิง', '119'], ['สายด่วนนักท่องเที่ยว', '1330']],
+  CN: [['ตำรวจ', '110'], ['รถพยาบาล', '120']], TW: [['ตำรวจ', '110'], ['รถพยาบาล', '119']],
+  HK: [['ฉุกเฉิน', '999']], MO: [['ฉุกเฉิน', '999']], SG: [['ตำรวจ', '999'], ['รถพยาบาล', '995']], MY: [['ฉุกเฉิน', '999']],
+  VN: [['ตำรวจ', '113'], ['รถพยาบาล', '115']], LA: [['ตำรวจ', '1191'], ['รถพยาบาล', '1195']], KH: [['ตำรวจ', '117'], ['รถพยาบาล', '119']],
+  ID: [['ฉุกเฉิน', '112']], PH: [['ฉุกเฉิน', '911']], IN: [['ฉุกเฉิน', '112']], US: [['ฉุกเฉิน', '911']], CA: [['ฉุกเฉิน', '911']],
+  GB: [['ฉุกเฉิน', '999']], AU: [['ฉุกเฉิน', '000']], NZ: [['ฉุกเฉิน', '111']],
+};
+function emergencyHTML(cc) {
+  const list = EMERGENCY[cc] || [['ฉุกเฉิน (ใช้ได้เกือบทุกประเทศ)', '112']];
+  return `<div class="row">${list.map(([l, n]) => `<a class="chip sos" href="tel:${n}">📞 ${l} <b>${n}</b></a>`).join('')}</div>
+    <div class="note">กดแล้วโทรออกได้เลย · ควรเช็กเบอร์อีกครั้งก่อนเดินทาง</div>`;
+}
+
+/* ---------------- nearby places (OpenStreetMap via Nominatim) ---------------- */
+// Each category = a few OSM "special phrase" searches inside a box around the pin.
+// group 1 = fun (sights/food/cafe), group 2 = everyday needs. `types` keeps only matching OSM types
+// (phrase search is fuzzy), `unnamed` allows places that usually have no name (toilets, bus stops).
+const CATS = {
+  sights: { group: 1, label: 'ที่เที่ยว', icon: '🏛️', color: '#ff8a5b', box: 0.03, phrases: ['attraction', 'museum', 'viewpoint', 'place of worship', 'castle', 'park'] },
+  food: { group: 1, label: 'ร้านอาหาร', icon: '🍜', color: '#ff5a7a', box: 0.012, phrases: ['restaurant', 'food court'] },
+  cafe: { group: 1, label: 'คาเฟ่', icon: '☕', color: '#c98b5e', box: 0.012, phrases: ['cafe', 'bakery'] },
+  hotel: { group: 2, label: 'ที่พัก', icon: '🛏️', color: '#8a6bff', box: 0.015, phrases: ['hotel', 'hostel', 'guest house'], types: ['hotel', 'hostel', 'guest_house', 'motel', 'apartment'] },
+  mart: { group: 2, label: 'ร้านสะดวกซื้อ', icon: '🏪', color: '#2bb673', box: 0.01, phrases: ['convenience store', 'supermarket'], types: ['convenience', 'supermarket'] },
+  toilet: { group: 2, label: 'ห้องน้ำ', icon: '🚻', color: '#3aa0ff', box: 0.008, phrases: ['toilets'], types: ['toilets'], unnamed: true },
+  transit: { group: 2, label: 'สถานีรถ', icon: '🚉', color: '#ffb800', box: 0.012, phrases: ['railway station', 'subway station', 'bus stop'], types: ['station', 'halt', 'stop', 'subway_entrance', 'bus_stop', 'tram_stop'], unnamed: true },
+  money: { group: 2, label: 'ATM/แลกเงิน', icon: '🏧', color: '#00b3a4', box: 0.012, phrases: ['atm', 'bureau de change'], types: ['atm', 'bureau_de_change', 'bank'], unnamed: true },
+  health: { group: 2, label: 'ร้านยา/รพ.', icon: '💊', color: '#ff6b6b', box: 0.015, phrases: ['pharmacy', 'hospital'], types: ['pharmacy', 'hospital', 'clinic', 'doctors'] },
+};
+const KIND_TH = {
+  hotel: 'โรงแรม', hostel: 'โฮสเทล', guest_house: 'เกสต์เฮาส์/เรียวกัง', motel: 'โมเทล', apartment: 'อพาร์ตเมนต์ให้เช่า',
+  convenience: 'ร้านสะดวกซื้อ', supermarket: 'ซูเปอร์มาร์เก็ต', toilets: 'ห้องน้ำสาธารณะ',
+  station: 'สถานีรถไฟ/รถไฟฟ้า', halt: 'ป้ายรถไฟ', stop: 'จุดจอดรถ', subway_entrance: 'ทางเข้ารถไฟใต้ดิน', bus_stop: 'ป้ายรถเมล์', tram_stop: 'ป้ายรถราง',
+  atm: 'ตู้ ATM', bureau_de_change: 'ร้านแลกเงิน', bank: 'ธนาคาร', pharmacy: 'ร้านขายยา', hospital: 'โรงพยาบาล', clinic: 'คลินิก', doctors: 'คลินิก',
+  attraction: 'สถานที่ท่องเที่ยว', museum: 'พิพิธภัณฑ์', viewpoint: 'จุดชมวิว', gallery: 'แกลเลอรี', zoo: 'สวนสัตว์',
+  theme_park: 'สวนสนุก', aquarium: 'อะควาเรียม', monument: 'อนุสาวรีย์', castle: 'ปราสาท', memorial: 'อนุสรณ์สถาน',
+  ruins: 'โบราณสถาน', archaeological_site: 'แหล่งโบราณคดี', palace: 'พระราชวัง', fort: 'ป้อม', place_of_worship: 'วัด/ศาสนสถาน',
+  park: 'สวนสาธารณะ', garden: 'สวน', restaurant: 'ร้านอาหาร', food_court: 'ศูนย์อาหาร', cafe: 'คาเฟ่', bakery: 'เบเกอรี่', pastry: 'ขนม',
+};
+const CUISINE_TH = {
+  thai: 'ไทย', japanese: 'ญี่ปุ่น', chinese: 'จีน', korean: 'เกาหลี', italian: 'อิตาเลียน', french: 'ฝรั่งเศส', indian: 'อินเดีย',
+  vietnamese: 'เวียดนาม', ramen: 'ราเมน', sushi: 'ซูชิ', noodle: 'ก๋วยเตี๋ยว/เส้น', pizza: 'พิซซ่า', burger: 'เบอร์เกอร์',
+  seafood: 'ซีฟู้ด', vegetarian: 'มังสวิรัติ', vegan: 'วีแกน', barbecue: 'ปิ้งย่าง', steak_house: 'สเต๊ก', curry: 'แกงกะหรี่',
+  coffee_shop: 'ร้านกาแฟ', dessert: 'ของหวาน', ice_cream: 'ไอศกรีม', tea: 'ชา', bubble_tea: 'ชานมไข่มุก', cake: 'เค้ก',
+  udon: 'อุด้ง', soba: 'โซบะ', tempura: 'เทมปุระ', yakiniku: 'ยากินิคุ', izakaya: 'อิซากายะ', dim_sum: 'ติ่มซำ', hot_pot: 'หม้อไฟ',
+  savory_pancakes: 'โอโคโนมิยากิ/มนจะ', okonomiyaki: 'โอโคโนมิยากิ', sukiyaki: 'สุกี้ยากี้', shabu_shabu: 'ชาบู',
+  tonkatsu: 'ทงคัตสึ', yakitori: 'ยากิโทริ', gyoza: 'เกี๊ยวซ่า', kebab: 'เคบับ', chicken: 'ไก่', fish: 'ปลา', sandwich: 'แซนด์วิช',
+  breakfast: 'อาหารเช้า', brunch: 'บรันช์', pancake: 'แพนเค้ก', donut: 'โดนัท', crepe: 'เครป', bagel: 'เบเกิล', noodles: 'เส้น',
+  western: 'ตะวันตก', american: 'อเมริกัน', mexican: 'เม็กซิกัน', spanish: 'สเปน', german: 'เยอรมัน', regional: 'อาหารท้องถิ่น',
+};
+const nearbyCache = new Map();
+let poiMarkers = [];
+let poiList = [];
+
+function clearPois() { poiMarkers.forEach((m) => m.remove()); poiMarkers = []; }
+
+// Nominatim asks for at most 1 request per second: queue our calls.
+let nomiQueue = Promise.resolve();
+function nominatim(params, isStale = () => false) {
+  const run = nomiQueue.then(() => {
+    if (isStale()) throw new Error('stale'); // user already switched tab: don't waste our 1 req/s
+    return fetchJSON('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
+    format: 'jsonv2', extratags: 1, namedetails: 1, bounded: 1, limit: 40, 'accept-language': 'th,en', ...params,
+  }), undefined, 15000);
+  });
+  nomiQueue = run.then(() => new Promise((r) => setTimeout(r, 1100)), (e) => (e.message === 'stale' ? null : new Promise((r) => setTimeout(r, 1100))));
+  return run;
+}
+
+// Small extra facts from OSM tags, per category.
+function extraInfo(cat, type, t) {
+  const out = [];
+  if (t.opening_hours === '24/7') out.push('เปิด 24 ชม.');
+  if (cat === 'hotel') {
+    const s = parseInt(t.stars, 10);
+    if (s > 0 && s <= 5) out.push('★'.repeat(s));
+    out.push(type === 'hostel' ? '💸 ราคาประหยัด' : type === 'guest_house' ? '💸 ราคาย่อมเยา' : s >= 5 ? '💎 หรู' : s === 4 ? '✨ ระดับดี' : '');
+  }
+  if (cat === 'mart' && t.brand) out.push(t.brand);
+  if (cat === 'toilet') {
+    if (t.fee === 'no') out.push('ฟรี');
+    if (t.fee === 'yes') out.push('เสียเงิน');
+    if (t.wheelchair === 'yes') out.push('♿ รถเข็นเข้าได้');
+    if (t.changing_table === 'yes') out.push('👶 มีที่เปลี่ยนผ้าอ้อม');
+  }
+  if (cat === 'transit') out.push(t.network || t.operator || '');
+  if (cat === 'money') out.push(t.operator || t.brand || '');
+  if (cat === 'health' && t.emergency === 'yes') out.push('🚑 มีห้องฉุกเฉิน');
+  return out.filter(Boolean).join(' · ');
+}
+
+async function fetchNearby(pin, cat) {
+  const key = `${pin.id}:${cat}`;
+  if (nearbyCache.has(key)) return nearbyCache.get(key);
+  const c = CATS[cat];
+  const d = c.box, dLng = d / Math.max(0.2, Math.cos((pin.lat * Math.PI) / 180));
+  const viewbox = [pin.lng - dLng, pin.lat + d, pin.lng + dLng, pin.lat - d].join(',');
+  const results = [];
+  let failures = 0;
+  const isStale = () => current?.pin?.id !== pin.id || activeCat !== cat;
+  for (const ph of c.phrases) {
+    try { results.push(...(await nominatim({ q: `[${ph}]`, viewbox }, isStale))); } catch { failures++; }
+    if (isStale()) throw new Error('stale');
+  }
+  if (failures === c.phrases.length) throw new Error('all searches failed');
+  const seen = new Set();
+  const list = results.map((e) => {
+    const t = e.extratags || {}, n = e.namedetails || {};
+    const lat = +e.lat, lng = +e.lon;
+    // Thai name if there is one, else English, with the local-script name underneath.
+    const realName = (n['name:th'] || n['name:en'] || n.name || e.name || '').replace(/;/g, ' / ');
+    const name = realName || (c.unnamed ? (KIND_TH[e.type] || c.label) : '');
+    const alt = n.name && n.name !== name ? n.name : '';
+    const cuisine = (t.cuisine || '').split(';').map((x) => CUISINE_TH[x.trim()] || x.trim().replace(/_/g, ' ')).filter(Boolean).slice(0, 3).join(', ');
+    const famous = !!(t.wikipedia || t.wikidata);
+    return {
+      id: e.osm_type + e.osm_id, lat, lng, name, alt, famous, type: e.type, named: !!realName,
+      kind: KIND_TH[e.type] || '', cuisine, extra: extraInfo(cat, e.type, t),
+      dist: distM(pin.lat, pin.lng, lat, lng),
+    };
+  })
+    .filter((p) => !c.types || c.types.includes(p.type))
+    // shrines and parks are everywhere: keep only the well-known ones
+    .filter((p) => !(cat === 'sights' && ['place_of_worship', 'park'].includes(p.type) && !p.famous))
+    // chains (7-Eleven...) share a name, so de-duplicate by name + rough position
+    .filter((p) => { const k = p.name + p.lat.toFixed(3) + p.lng.toFixed(3); return p.name && !seen.has(p.id) && !seen.has(k) && seen.add(p.id) && seen.add(k); });
+  // Sights: places with a Wikipedia entry are usually the well-known ones, and real attractions beat small shrines.
+  const MAIN = ['attraction', 'museum', 'viewpoint', 'castle', 'zoo', 'aquarium', 'theme_park', 'gallery'];
+  const score = (p) => (cat === 'sights' ? p.famous * 2 + MAIN.includes(p.type) : 0)
+    + (cat === 'transit' && ['station', 'halt'].includes(p.type) ? 0.4 : 0) // trains before bus stops
+    - p.dist / 3000;
+  list.sort((x, y) => score(y) - score(x));
+  const top = list.slice(0, 30);
+  nearbyCache.set(key, top);
+  return top;
+}
+
+let activeCat = null;
+async function selectCat(cat) {
+  if (!current?.pin) return;
+  activeCat = cat;
+  const pin = current.pin;
+  body.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.cat === cat));
+  const box = $('#nearby');
+  box.innerHTML = `<p class="muted"><span class="spin">🔎</span> กำลังหา${CATS[cat].label}ใกล้ๆ...</p>`;
+  clearPois();
+  let list;
+  try { list = await fetchNearby(pin, cat); }
+  catch (e) {
+    if (e.message !== 'stale' && current?.pin?.id === pin.id && activeCat === cat) box.innerHTML = '<p class="muted">โหลดไม่ได้ (เน็ตช้าหรือเซิร์ฟเวอร์ไม่ว่าง) — แตะแท็บอีกครั้งเพื่อลองใหม่</p>';
+    return;
+  }
+  if (current?.pin?.id !== pin.id || activeCat !== cat) return;
+  poiList = list;
+  const c = CATS[cat];
+  const link = (href, text) => `<a class="chip" target="_blank" rel="noopener" href="${href}">${text}</a>`;
+  const allHotels = cat === 'hotel'
+    ? `<div class="card hint">ราคาที่พักเปลี่ยนตามวัน เลยต้องดูจากเว็บจอง ${link(`https://www.google.com/maps/search/hotels/@${pin.lat},${pin.lng},15z`, '💰 ดูราคาที่พักแถวนี้ทั้งหมด')}</div>` : '';
+  if (!list.length) { box.innerHTML = `${allHotels}<p class="muted">ไม่เจอ${c.label}ในข้อมูลแถวนี้ ลองค้นใน Google Maps ได้</p>
+    ${link(`https://www.google.com/maps/search/${encodeURIComponent(c.label)}/@${pin.lat},${pin.lng},16z`, `🔎 ค้น${c.label}ใน Google Maps`)}`; return; }
+  box.innerHTML = allHotels + list.map((p) => {
+    const q = p.named ? (p.alt || p.name) : '';
+    const buttons = [];
+    if (cat === 'hotel') {
+      buttons.push(link(gmapsReview(q, pin.area), '💰 ดูราคา/รีวิว'));
+      buttons.push(link(`https://www.booking.com/searchresults.th.html?ss=${encodeURIComponent([q, pin.area].join(' '))}`, '🏨 Booking'));
+    } else if (c.group === 1 || cat === 'health') {
+      if (q) buttons.push(link(gmapsReview(q, pin.area), '⭐ รีวิว'));
+    }
+    buttons.push(link(gmapsDir(p.lat, p.lng, p.dist < 2500 ? 'walking' : 'transit'), '🧭 ไปยังไง'));
+    buttons.push(`<button class="chip" data-fly="${esc(p.id)}">📍 แผนที่</button>`);
+    return `
+    <div class="place" style="--c:${c.color}">
+      <div class="pic">${c.icon}</div>
+      <div class="info">
+        <div class="nm">${esc(p.name)}${p.famous && cat === 'sights' ? '<span class="tag">ดัง</span>' : ''}</div>
+        ${p.alt ? `<div class="alt">${esc(p.alt)}</div>` : ''}
+        <div class="meta">${esc([p.cuisine || (p.named ? p.kind : ''), p.extra].filter(Boolean).join(' · '))}</div>
+        <div class="meta"><b>${esc(fmtDist(p.dist))}</b> · ${esc(travelHint(p.dist))}</div>
+        <div class="row">${buttons.join('')}</div>
+      </div>
+    </div>`;
+  }).join('');
+  poiMarkers = list.map((p) => {
+    const el = document.createElement('div');
+    el.className = 'poi';
+    el.style.setProperty('--c', c.color);
+    el.textContent = c.icon;
+    const popup = new maplibregl.Popup({ offset: 16, closeButton: false }).setHTML(`<b>${esc(p.name)}</b><br>${esc(fmtDist(p.dist))}`);
+    return new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).setPopup(popup).addTo(map);
+  });
+}
+
+function flyToPoi(id) {
+  const i = poiList.findIndex((p) => p.id === id);
+  if (i < 0) return;
+  const p = poiList[i];
+  sheet.classList.add('mini');
+  map.flyTo({ center: [p.lng, p.lat], zoom: 16.5, padding: { bottom: 120 } });
+  const m = poiMarkers[i];
+  if (m && !m.getPopup().isOpen()) m.togglePopup();
+}
+
+/* ---------------- expenses ---------------- */
+const EXP_CATS = {
+  food: ['🍜', 'กิน', '#ff5a7a'], transport: ['🚕', 'เดินทาง', '#ffb800'], stay: ['🛏️', 'ที่พัก', '#8a6bff'],
+  shop: ['🛍️', 'ช้อป', '#3aa0ff'], fun: ['🎟️', 'เที่ยว', '#2bb673'], other: ['✨', 'อื่นๆ', '#c9b6ff'],
+};
+const fmtMoney = (n, code) => `${n.toLocaleString('th-TH', { maximumFractionDigits: 2 })} ${code}`;
+
+async function renderExpenses() {
+  if (!current?.pin) return;
+  const pinId = current.pin.id;
+  const list = await expensesOf(pinId);
+  // entries saved with no internet get their baht value once rates are available
+  for (const x of list) {
+    if (x.thb == null && (x.thb = await toBaht(x.amount, x.currency)) != null) await dbPut('expenses', x);
+  }
+  if (current?.pin?.id !== pinId || !$('#expList')) return;
+  const total = list.reduce((s, x) => s + (x.thb || 0), 0);
+  $('#expTotal').textContent = list.length ? `รวม ${baht(total)}` : '';
+  $('#expList').innerHTML = list.map((x) => `
+    <div class="exp-row">
+      <span class="exp-ic" style="--c:${EXP_CATS[x.cat]?.[2] || '#c9b6ff'}">${EXP_CATS[x.cat]?.[0] || '✨'}</span>
+      <div class="exp-txt"><b>${esc(fmtMoney(x.amount, x.currency))}</b>${x.currency !== 'THB' ? ` <span class="muted">≈ ${baht(x.thb)}</span>` : ''}
+        <div class="muted">${esc(x.note || EXP_CATS[x.cat]?.[1] || '')}</div></div>
+      <button class="icon sm" data-delexp="${x.id}" aria-label="ลบรายการ">✕</button>
+    </div>`).join('') || '<div class="muted" style="margin-top:8px">ยังไม่ได้จด — จดไว้จะได้รู้ว่าทริปนี้ใช้ไปเท่าไหร่</div>';
+}
+async function addExpense() {
+  const amount = parseFloat($('#expAmt').value);
+  if (!(amount > 0)) { toast('ใส่จำนวนเงินก่อนนะ'); $('#expAmt').focus(); return; }
+  const currency = $('#expCur').value;
+  const x = {
+    id: uid(), pinId: current.pin.id, created: Date.now(), amount, currency,
+    cat: body.querySelector('input[name=expCat]:checked')?.value || 'other',
+    note: $('#expNote').value.trim(), thb: await toBaht(amount, currency),
+  };
+  await dbPut('expenses', x);
+  $('#expAmt').value = '';
+  $('#expNote').value = '';
+  renderExpenses();
+  toast(x.thb == null ? 'จดแล้ว ✓ (ยังแปลงเป็นบาทไม่ได้เพราะไม่มีเน็ต)' : `จดแล้ว ${baht(x.thb)} ✓`, 1800);
+}
+async function deleteExpense(id) {
+  if (!confirm('ลบรายการนี้?')) return;
+  await dbDel('expenses', id);
+  renderExpenses();
+}
+
+/* ---------------- local phrases with voice ---------------- */
+const PHRASES = ['สวัสดี', 'ขอบคุณ', 'ขอโทษ / ขอทางหน่อย', 'ห้องน้ำอยู่ที่ไหน?', 'อันนี้เท่าไหร่?', 'เอาอันนี้', 'ไม่เผ็ดนะ',
+  'อร่อยมาก!', 'เช็คบิลด้วย', 'ไปที่นี่ยังไง? (ชี้แผนที่)', 'ไม่เข้าใจ', 'ช่วยด้วย!'];
+const LANGS = {
+  ja: { name: 'ญี่ปุ่น', flag: '🇯🇵', tts: 'ja-JP', p: ['こんにちは', 'ありがとうございます', 'すみません', 'トイレはどこですか？', 'これはいくらですか？', 'これをください', '辛くしないでください', 'とてもおいしいです！', 'お会計お願いします', 'ここへはどう行けばいいですか？', 'わかりません', '助けて！'] },
+  ko: { name: 'เกาหลี', flag: '🇰🇷', tts: 'ko-KR', p: ['안녕하세요', '감사합니다', '실례합니다', '화장실이 어디예요?', '이거 얼마예요?', '이거 주세요', '안 맵게 해 주세요', '정말 맛있어요!', '계산해 주세요', '여기 어떻게 가요?', '이해가 안 돼요', '도와주세요!'] },
+  zh: { name: 'จีน', flag: '🇨🇳', tts: 'zh-CN', p: ['你好', '谢谢', '不好意思', '洗手间在哪里？', '这个多少钱？', '我要这个', '请不要辣', '非常好吃！', '买单', '这里怎么走？', '我听不懂', '救命！'] },
+  zhtw: { name: 'จีน (ไต้หวัน)', flag: '🇹🇼', tts: 'zh-TW', p: ['你好', '謝謝', '不好意思', '洗手間在哪裡？', '這個多少錢？', '我要這個', '請不要辣', '非常好吃！', '買單', '這裡怎麼走？', '我聽不懂', '救命！'] },
+  yue: { name: 'กวางตุ้ง (ฮ่องกง)', flag: '🇭🇰', tts: 'zh-HK', p: ['你好', '多謝', '唔好意思', '洗手間喺邊度？', '呢個幾多錢？', '我要呢個', '唔要辣', '好好食！', '埋單', '點去呢度？', '我唔明', '救命！'] },
+  vi: { name: 'เวียดนาม', flag: '🇻🇳', tts: 'vi-VN', p: ['Xin chào', 'Cảm ơn', 'Xin lỗi', 'Nhà vệ sinh ở đâu?', 'Cái này bao nhiêu tiền?', 'Cho tôi cái này', 'Đừng cho cay nhé', 'Ngon quá!', 'Tính tiền giúp tôi', 'Đi đến đây thế nào?', 'Tôi không hiểu', 'Cứu tôi với!'] },
+  en: { name: 'อังกฤษ', flag: '🇬🇧', tts: 'en-US', p: ['Hello', 'Thank you', 'Excuse me', 'Where is the toilet?', 'How much is this?', "I'll take this one, please", 'Not spicy, please', "It's delicious!", 'The bill, please', 'How do I get here?', "I don't understand", 'Help!'] },
+  fr: { name: 'ฝรั่งเศส', flag: '🇫🇷', tts: 'fr-FR', p: ['Bonjour', 'Merci', 'Excusez-moi', 'Où sont les toilettes ?', "C'est combien ?", 'Je prends celui-ci', "Pas épicé, s'il vous plaît", "C'est délicieux !", "L'addition, s'il vous plaît", 'Comment aller ici ?', 'Je ne comprends pas', 'Au secours !'] },
+  de: { name: 'เยอรมัน', flag: '🇩🇪', tts: 'de-DE', p: ['Hallo', 'Danke', 'Entschuldigung', 'Wo ist die Toilette?', 'Wie viel kostet das?', 'Ich nehme das', 'Bitte nicht scharf', 'Sehr lecker!', 'Die Rechnung, bitte', 'Wie komme ich hierhin?', 'Ich verstehe nicht', 'Hilfe!'] },
+  it: { name: 'อิตาลี', flag: '🇮🇹', tts: 'it-IT', p: ['Buongiorno', 'Grazie', 'Mi scusi', "Dov'è il bagno?", 'Quanto costa?', 'Prendo questo', 'Non piccante, per favore', 'Buonissimo!', 'Il conto, per favore', 'Come arrivo qui?', 'Non capisco', 'Aiuto!'] },
+  es: { name: 'สเปน', flag: '🇪🇸', tts: 'es-ES', p: ['Hola', 'Gracias', 'Disculpe', '¿Dónde está el baño?', '¿Cuánto cuesta esto?', 'Me llevo este', 'Sin picante, por favor', '¡Está delicioso!', 'La cuenta, por favor', '¿Cómo llego aquí?', 'No entiendo', '¡Ayuda!'] },
+  id: { name: 'อินโดนีเซีย', flag: '🇮🇩', tts: 'id-ID', p: ['Halo', 'Terima kasih', 'Permisi', 'Di mana toilet?', 'Berapa harganya?', 'Saya mau yang ini', 'Tidak pedas, ya', 'Enak sekali!', 'Minta bonnya', 'Bagaimana cara ke sini?', 'Saya tidak mengerti', 'Tolong!'] },
+  ms: { name: 'มาเลย์', flag: '🇲🇾', tts: 'ms-MY', p: ['Helo', 'Terima kasih', 'Maafkan saya', 'Tandas di mana?', 'Berapa harga ini?', 'Saya mahu yang ini', 'Tak nak pedas', 'Sedap sangat!', 'Minta bil', 'Macam mana nak ke sini?', 'Saya tak faham', 'Tolong!'] },
+};
+const CC_LANG = {
+  JP: 'ja', KR: 'ko', CN: 'zh', TW: 'zhtw', HK: 'yue', MO: 'yue', VN: 'vi', FR: 'fr', BE: 'fr', MC: 'fr', LU: 'fr',
+  DE: 'de', AT: 'de', CH: 'de', LI: 'de', IT: 'it', SM: 'it', VA: 'it', ES: 'es', MX: 'es', AR: 'es', CL: 'es', PE: 'es',
+  CO: 'es', CU: 'es', EC: 'es', ID: 'id', MY: 'ms', BN: 'ms',
+};
+const langFor = (cc) => (cc === 'TH' ? null : LANGS[CC_LANG[cc] || 'en']);
+
+function openPhrases(lang, backPin) {
+  lang = lang || LANGS.en;
+  if (current) current.urls.forEach(URL.revokeObjectURL);
+  clearPois();
+  current = { pin: null, photos: [], urls: [], backPin, lang };
+  body.innerHTML = `
+    <div class="head">
+      <button class="icon" data-act="back" aria-label="กลับ">‹</button>
+      <div class="ttl"><div class="big" style="font-size:21px">🗣️ ประโยคใช้บ่อย</div>
+        <div class="sub">แตะ 🔊 ฟังเสียง · แตะข้อความเพื่อขยายให้คนท้องถิ่นดู</div></div>
+      <button class="icon" data-act="close" aria-label="ปิด">✕</button>
+    </div>
+    <select id="langPick" class="lang-pick">${Object.entries(LANGS).map(([k, l]) => `<option value="${k}" ${l === lang ? 'selected' : ''}>${l.flag} ภาษา${l.name}</option>`).join('')}</select>
+    ${PHRASES.map((th, i) => `
+      <div class="phrase">
+        <div class="ph-main"><div class="ph-th">${th}</div>
+          <button class="ph-for" data-big="${i}" lang="${lang.tts}">${esc(lang.p[i])}</button></div>
+        <button class="say" data-say="${i}" aria-label="ฟังเสียง">🔊</button>
+      </div>`).join('')}
+    ${'speechSynthesis' in window ? '<p class="note">ถ้าไม่มีเสียง ให้เปิดเสียงมือถือ (ปิดโหมดเงียบ) ก่อนนะ</p>' : '<p class="note">เครื่องนี้ไม่รองรับเสียงอ่าน แต่โชว์ข้อความให้ดูได้</p>'}`;
+  showSheet();
+  body.scrollTop = 0;
+}
+function speak(i) {
+  const l = current?.lang;
+  if (!l || !('speechSynthesis' in window)) { toast('เครื่องนี้เล่นเสียงไม่ได้'); return; }
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(l.p[i]);
+  u.lang = l.tts;
+  u.rate = 0.85;
+  const voices = speechSynthesis.getVoices(), want = l.tts.toLowerCase();
+  const v = voices.find((x) => x.lang.replace('_', '-').toLowerCase() === want) || voices.find((x) => x.lang.toLowerCase().startsWith(want.slice(0, 2)));
+  if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+function showBig(i) {
+  const l = current?.lang;
+  if (!l) return;
+  const el = $('#bigText');
+  el.innerHTML = `<div class="bt-for" lang="${l.tts}">${esc(l.p[i])}</div><div class="bt-th">${PHRASES[i]}</div><div class="note">แตะเพื่อปิด</div>`;
+  el.classList.remove('hidden');
+  speak(i);
+}
+$('#bigText').addEventListener('click', () => $('#bigText').classList.add('hidden'));
+
+/* ---------------- trips: trip book + route on the globe ---------------- */
+async function newTrip() {
+  const name = prompt('ตั้งชื่อทริป เช่น "ญี่ปุ่น ธ.ค. 69"');
+  if (!name || !name.trim()) return null;
+  const t = { id: uid(), name: name.trim(), created: Date.now() };
+  await dbPut('trips', t);
+  activeTrip.set(t.id);
+  updateCount();
+  toast(`เริ่มทริป “${esc(t.name)}” แล้ว ✈️ หมุดใหม่จะเข้าทริปนี้`, 2800);
+  return t.id;
+}
+async function renameTrip(id) {
+  const t = await dbGet('trips', id);
+  const name = prompt('ชื่อทริป', t.name);
+  if (!name || !name.trim()) return;
+  t.name = name.trim();
+  await dbPut('trips', t);
+  updateCount();
+  openList();
+}
+async function deleteTrip(id) {
+  const t = await dbGet('trips', id);
+  if (!confirm(`ลบทริป “${t.name}”? (หมุด รูป และค่าใช้จ่ายยังอยู่ แค่ไม่ได้จัดเป็นทริปแล้ว)`)) return;
+  for (const p of await dbAll('pins')) if (p.tripId === id) { p.tripId = ''; await dbPut('pins', p); }
+  await dbDel('trips', id);
+  if (activeTrip.get() === id) activeTrip.set('');
+  updateCount();
+  openList();
+}
+
+function clearRoute() {
+  for (const l of ['route', 'route-casing']) if (map.getLayer(l)) map.removeLayer(l);
+  if (map.getSource('route')) map.removeSource('route');
+  $('#routeChip').classList.add('hidden');
+}
+async function showRoute(tripId) {
+  const pins = (await dbAll('pins')).filter((p) => (p.tripId || '') === tripId).sort((a, b) => a.created - b.created);
+  if (!pins.length) { toast('ทริปนี้ยังไม่มีหมุด'); return; }
+  const trip = tripId ? await dbGet('trips', tripId) : null;
+  const coords = pins.map((p) => [p.lng, p.lat]);
+  clearRoute();
+  map.addSource('route', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } } });
+  const layout = { 'line-cap': 'round', 'line-join': 'round' };
+  map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout, paint: { 'line-color': '#2b2140', 'line-width': 8 } });
+  map.addLayer({ id: 'route', type: 'line', source: 'route', layout, paint: { 'line-color': '#ffd84d', 'line-width': 4, 'line-dasharray': [1.2, 1.4] } });
+  closeSheet();
+  stopSpin();
+  if (coords.length === 1) map.flyTo({ center: coords[0], zoom: 12 });
+  else {
+    const b = coords.reduce((acc, c) => acc.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
+    map.fitBounds(b, { padding: { top: 90, bottom: 140, left: 50, right: 50 }, maxZoom: 14, duration: 2000 });
+  }
+  $('#routeChip').innerHTML = `🗺️ ${esc(trip ? trip.name : 'หมุดนอกทริป')} · ${pins.length} ที่ <b>✕</b>`;
+  $('#routeChip').classList.remove('hidden');
+}
+$('#routeChip').addEventListener('click', clearRoute);
+
+/* ---------------- trip book (all pins, grouped by trip) + backup ---------------- */
+$('#btnList').addEventListener('click', openList);
+async function openList() {
+  stopSpin();
+  if (current) current.urls.forEach(URL.revokeObjectURL);
+  clearPois();
+  current = { pin: null, photos: [], urls: [] };
+  const pins = (await dbAll('pins')).sort((a, b) => b.created - a.created);
+  const trips = (await dbAll('trips')).sort((a, b) => b.created - a.created);
+  const expenses = await dbAll('expenses');
+  const active = activeTrip.get();
+
+  const pinRow = async (p) => {
+    const ph = await photosOf(p.id);
+    let th = '📍';
+    if (ph[0]) { const u = URL.createObjectURL(ph[0].thumb); current.urls.push(u); th = `<img src="${u}" alt="">`; }
+    return `<button class="pinrow" data-pin="${p.id}">
+      <div class="th">${th}</div>
+      <div><div class="nm">${esc(p.name)}</div>
+      <div class="sub">${flag(p.cc)} ${esc([p.area, p.country].filter(Boolean).join(', '))} · ${fmtDate(p.created)} · ${ph.length} รูป</div></div>
+    </button>`;
+  };
+  const moneyOf = (ps) => {
+    const ids = new Set(ps.map((p) => p.id));
+    const by = {};
+    let total = 0;
+    for (const x of expenses) if (ids.has(x.pinId) && x.thb != null) { by[x.cat] = (by[x.cat] || 0) + x.thb; total += x.thb; }
+    if (!total) return '<div class="muted">ยังไม่ได้จดค่าใช้จ่าย</div>';
+    const cats = Object.entries(by).sort((a, b) => b[1] - a[1]);
+    return `<div><b>ใช้ไป ${baht(total)}</b></div>
+      <div class="bar">${cats.map(([k, v]) => `<span style="width:${(v / total) * 100}%;background:${EXP_CATS[k]?.[2] || '#ccc'}"></span>`).join('')}</div>
+      <div class="legend">${cats.map(([k, v]) => `${EXP_CATS[k]?.[0] || '✨'} ${baht(v)}`).join(' · ')}</div>`;
+  };
+  const tripCard = async (t, ps) => {
+    const cc = [...new Set(ps.map((p) => p.cc).filter(Boolean))];
+    const dates = ps.length ? `${fmtDate(ps[ps.length - 1].created)} – ${fmtDate(ps[0].created)}` : 'ยังไม่มีหมุด';
+    const isActive = t && t.id === active;
+    return `<div class="trip ${isActive ? 'on' : ''}">
+      <div class="trip-head">
+        <div class="ttl"><div class="nm">${t ? '📖 ' + esc(t.name) : '📍 หมุดที่ไม่อยู่ในทริป'}${isActive ? '<span class="tag">ทริปตอนนี้</span>' : ''}</div>
+          <div class="sub">${dates} · ${ps.length} ที่ ${cc.map(flag).join('')}</div></div>
+        ${t ? `<button class="icon sm" data-renametrip="${t.id}" aria-label="แก้ชื่อทริป">✏️</button>` : ''}
+      </div>
+      <div class="trip-money">${moneyOf(ps)}</div>
+      <div class="row">
+        ${ps.length ? `<button class="chip" data-route="${t ? t.id : ''}">🗺️ ดูเส้นทางบนลูกโลก</button>` : ''}
+        ${t && !isActive ? `<button class="chip" data-usetrip="${t.id}">📍 ปักหมุดใหม่เข้าทริปนี้</button>` : ''}
+        ${t ? `<button class="chip" data-deltrip="${t.id}" aria-label="ลบทริป">🗑️</button>` : ''}
+      </div>
+      <details ${isActive ? 'open' : ''}><summary>ดูหมุดในทริป (${ps.length})</summary>${(await Promise.all(ps.map(pinRow))).join('')}</details>
+    </div>`;
+  };
+
+  const cards = [];
+  for (const t of trips) cards.push(await tripCard(t, pins.filter((p) => p.tripId === t.id)));
+  const loose = pins.filter((p) => !p.tripId || !trips.some((t) => t.id === p.tripId));
+  if (loose.length) cards.push(await tripCard(null, loose));
+  const countries = new Set(pins.map((p) => p.cc).filter(Boolean));
+  body.innerHTML = `
+    <div class="head"><div class="ttl"><div class="big" style="font-size:21px">📚 สมุดทริป</div>
+      <div class="sub">${trips.length} ทริป · ${pins.length} ที่ · ${countries.size} ประเทศ ${[...countries].map(flag).join('')}</div></div>
+      <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
+    <div class="row" style="margin:10px 0 12px">
+      <button class="primary" data-act="newTrip">✈️ เริ่มทริปใหม่</button>
+      <button class="ghost" data-act="phrases">🗣️ ประโยคภาษาต่างๆ</button>
+    </div>
+    ${cards.join('') || '<p class="muted">ยังไม่มีหมุด — กด 📍 ปักหมุดที่ฉันอยู่ ได้เลย</p>'}
+    <h3>💾 สำรองข้อมูล</h3>
+    <p class="muted" style="margin-top:0">รูปและหมุดเก็บอยู่ในเครื่องนี้เท่านั้น สำรองเก็บไว้บ้างนะ (เช่นอัปไฟล์ขึ้น Google Drive)</p>
+    <div class="row"><button class="chip" data-act="export">⬇️ สำรองข้อมูลเป็นไฟล์</button>
+    <button class="chip" data-act="import">⬆️ กู้คืนจากไฟล์</button></div>
+    <input type="file" id="importFile" accept=".json,application/json" hidden>`;
+  showSheet();
+}
+
+const blobToDataURL = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
+async function exportAll() {
+  toast('<span class="spin">💾</span> กำลังเตรียมไฟล์...', 0);
+  const pins = await dbAll('pins');
+  const photos = await Promise.all((await dbAll('photos')).map(async (p) => ({ ...p, blob: await blobToDataURL(p.blob), thumb: await blobToDataURL(p.thumb) })));
+  const file = new Blob([JSON.stringify({
+    app: 'travel-pins', v: 2, exported: Date.now(), pins, photos,
+    expenses: await dbAll('expenses'), trips: await dbAll('trips'),
+  })], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = `trip-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast('สำรองข้อมูลแล้ว ✓');
+}
+async function importAll(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'travel-pins') throw new Error('bad file');
+    toast('<span class="spin">💾</span> กำลังกู้คืน...', 0);
+    for (const p of data.pins) await dbPut('pins', p);
+    for (const t of data.trips || []) await dbPut('trips', t);
+    for (const x of data.expenses || []) await dbPut('expenses', x);
+    for (const ph of data.photos) {
+      await dbPut('photos', { ...ph, blob: await (await fetch(ph.blob)).blob(), thumb: await (await fetch(ph.thumb)).blob() });
+    }
+    for (const p of data.pins) await addPinMarker(p);
+    updateCount();
+    toast(`กู้คืนแล้ว ${data.pins.length} หมุด ${data.photos.length} รูป ✓`);
+    openList();
+  } catch {
+    toast('ไฟล์นี้ใช้กู้คืนไม่ได้', 3000);
+  }
+}
+
+/* ---------------- start ---------------- */
+(async function start() {
+  db = await openDB();
+  navigator.storage?.persist?.(); // ask the browser not to clear our photos
+  const pins = (await dbAll('pins')).sort((a, b) => b.created - a.created);
+  for (const p of pins) await addPinMarker(p);
+  updateCount();
+  if (pins[0]) map.jumpTo({ center: [pins[0].lng, pins[0].lat] });
+  map.once('load', () => requestAnimationFrame(spin));
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>เที่ยวไปตามตะวัน บุกบั่นไปตามลม</title>
+<meta name="theme-color" content="#0b1530">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="เที่ยวไปตามตะวัน">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mali:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<div class="topbar">
+  <div class="brand">
+    <div class="brand-main">☀️ เที่ยวไปตามตะวัน</div>
+    <div class="brand-sub">🍃 บุกบั่นไปตามลม <span id="pinCount"></span></div>
+  </div>
+  <div id="tripNow" class="trip-now hidden"></div>
+  <button id="routeChip" class="route-chip hidden"></button>
+</div>
+<div id="bigText" class="hidden"></div>
+
+<div id="cross" class="hidden">📍</div>
+<div id="pickBar" class="hidden">
+  <span>เลื่อนแผนที่ให้หมุด 📍 อยู่ตรงที่ต้องการ</span>
+  <div class="row">
+    <button id="pickCancel" class="ghost">ยกเลิก</button>
+    <button id="pickOk" class="primary">ปักตรงนี้</button>
+  </div>
+</div>
+
+<div id="hello" class="hidden">ไปเที่ยวไหนกัน? กด 📍 ปักหมุดแรกเลย!</div>
+
+<div class="fabs" id="fabs">
+  <button class="fab small" id="btnList" title="หมุดทั้งหมด">📚</button>
+  <button class="fab main" id="btnPinHere">📍 ปักหมุดที่ฉันอยู่</button>
+  <button class="fab small" id="btnPick" title="ปักบนแผนที่">🎯</button>
+</div>
+
+<div id="sheet" class="sheet hidden">
+  <div class="grab" id="grab"></div>
+  <div id="sheetBody"></div>
+</div>
+
+<div id="viewer" class="hidden">
+  <img id="viewerImg" alt="">
+  <div class="viewer-bar">
+    <button id="vPrev">‹</button>
+    <button id="vDel" class="danger-text">ลบรูป</button>
+    <button id="vClose">ปิด</button>
+    <button id="vNext">›</button>
+  </div>
+</div>
+
+<div id="toast" class="hidden"></div>
+
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

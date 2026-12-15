@@ -1,5 +1,5 @@
 // Network first, cache as a fallback so the app still opens with no signal.
-const CACHE = 'trip-v10';
+const CACHE = 'trip-v11';
 const SHELL = ['./', './index.html', './app.js', './style.css', './game.js', './game.css', './ghosts-art.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {

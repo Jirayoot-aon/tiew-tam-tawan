@@ -75,6 +75,66 @@
 #game .g-fx span { position: absolute; left: 50%; top: 40%; font-size: 26px; animation: g-fly 1s ease-out forwards; }
 @keyframes g-fly { to { transform: translate(var(--dx), var(--dy)) rotate(200deg); opacity: 0; } }
 
+/* encounter: catch or fight */
+#game #gEnc.g-choosing #gBall, #game #gEnc.g-choosing .g-hint, #game #gEnc.g-choosing .g-balls, #game #gEnc.g-choosing #gRing { display: none; }
+#game .g-choice { display: none; position: absolute; left: 14px; right: 14px; bottom: calc(22px + var(--safe-b)); z-index: 5; background: #fff8e7; border: var(--line); border-radius: 20px; box-shadow: var(--pop); padding: 12px; text-align: center; }
+#game #gEnc.g-choosing .g-choice { display: block; }
+#game .g-choice .g-row { margin: 0 0 6px; flex-wrap: nowrap; }
+#game .g-choice .g-big { margin: 0; flex: 1; font-size: 17px; padding: 11px 6px; }
+#game .g-big:disabled { opacity: .5; }
+#game .g-fierce { background: #ffe1e1; border: 2px solid var(--ink); border-radius: 12px; padding: 4px 8px; font-weight: 700; margin-bottom: 8px; }
+#game .g-arena-btn { background: #c9b6ff; color: var(--ink); text-shadow: none; }
+#game .g-arena-btn small { font-size: 12px; font-weight: 600; opacity: .7; }
+
+/* battle */
+#game #gBat { background: linear-gradient(#ffd9a8, #fff1d6 48%, #b7e8a6 48%, #8fd47a); }
+#game #gBat > .g-note { color: var(--ink); opacity: .75; }
+#game #gBat .g-title { font-size: 19px; }
+#game .g-arena { position: relative; height: 46vh; min-height: 300px; }
+#game .g-foe { position: absolute; top: 0; right: 0; left: 0; display: flex; justify-content: space-between; align-items: flex-start; }
+#game .g-me { position: absolute; bottom: 0; right: 0; left: 0; display: flex; justify-content: space-between; align-items: flex-end; }
+#game .g-fmon { position: relative; width: 44%; max-width: 190px; aspect-ratio: 1; }
+#game .g-fmon svg { width: 100%; height: 100%; }
+#game .g-hpbox { width: 52%; background: #fff8e7; border: 2.5px solid var(--ink); border-radius: 14px; padding: 5px 8px; box-shadow: 3px 3px 0 var(--ink); font-size: 13px; }
+#game .g-hpn { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+#game .g-hpn b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#game .g-hp { height: 12px; border: 2px solid var(--ink); border-radius: 99px; background: #fff; overflow: hidden; margin: 3px 0; }
+#game .g-hp span { display: block; height: 100%; transition: width .4s; }
+#game .g-dots i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--ink); background: #2bb673; margin-left: 2px; }
+#game .g-dots i.g-cur { background: var(--sun); } #game .g-dots i.g-ko { background: #bbb; }
+#game .g-chg { font-weight: 700; color: #e8590c; }
+#game .g-log { background: #fff; border: var(--line); border-radius: 14px; padding: 8px 12px; margin: 10px 0; font-weight: 700; min-height: 44px; box-shadow: 3px 3px 0 var(--ink); }
+#game .g-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#game .g-acts button { background: var(--paper); border: var(--line); border-radius: 16px; padding: 10px 4px; font-size: 16px; font-weight: 700; color: var(--ink); box-shadow: 0 4px 0 var(--ink); display: flex; flex-direction: column; align-items: center; }
+#game .g-acts button[data-b="atk"] { background: #ffd6d6; } #game .g-acts button[data-b="sp"] { background: var(--sun); } #game .g-acts button[data-b="def"] { background: #cfe8ff; }
+#game .g-acts small { font-size: 11px; font-weight: 600; opacity: .75; }
+#game .g-acts button:disabled { opacity: .5; box-shadow: none; }
+#game .g-busy { pointer-events: none; opacity: .6; }
+#game .g-swap { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
+#game .g-swap button { width: 76px; background: #fff; border: 2.5px solid var(--ink); border-radius: 14px; padding: 2px; color: var(--ink); font-size: 11px; font-weight: 700; }
+#game .g-swap button:disabled { opacity: .45; }
+#game .g-lunge-up svg { animation: g-lu .35s ease-out; } #game .g-lunge-down svg { animation: g-ld .35s ease-out; }
+@keyframes g-lu { 50% { transform: translate(30px, -30px) scale(1.08); } }
+@keyframes g-ld { 50% { transform: translate(-30px, 30px) scale(1.08); } }
+#game .g-shake svg { animation: g-sh .45s; filter: brightness(1.6); }
+@keyframes g-sh { 20%, 60% { transform: translateX(-9px); } 40%, 80% { transform: translateX(9px); } }
+#game .g-guard::after { content: "🛡️"; position: absolute; right: 6%; top: 20%; font-size: 36px; animation: g-pop2 .3s; }
+@keyframes g-pop2 { from { transform: scale(0); } }
+#game .g-dmg { position: absolute; left: 50%; top: 20%; transform: translateX(-50%); font-size: 26px; font-weight: 700; color: #fff; text-shadow: 2px 2px 0 var(--ink), -2px -2px 0 var(--ink), 2px -2px 0 var(--ink), -2px 2px 0 var(--ink); animation: g-dmg .8s ease-out forwards; pointer-events: none; }
+#game .g-dmg-big { font-size: 36px; color: var(--sun); }
+@keyframes g-dmg { to { transform: translate(-50%, -50px); opacity: 0; } }
+#game .g-spfx { position: absolute; left: 45%; top: 40%; font-size: 26px; animation: g-fly .7s ease-out forwards; pointer-events: none; }
+
+/* arena */
+#game .g-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 2px dashed #e5d9bd; }
+#game .g-line:first-of-type { border-top: 0; }
+#game .g-line .g-btn { flex: none; white-space: nowrap; background: #ffd6d6; }
+#game .g-trip { padding: 8px 0; border-top: 2px dashed #e5d9bd; }
+#game .g-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 6px; }
+#game .g-step { border: 2.5px solid var(--ink); border-radius: 12px; padding: 6px 4px; font-size: 12px; font-weight: 700; text-align: center; color: var(--ink); background: #fff; display: flex; flex-direction: column; }
+#game .g-step small { font-weight: 400; font-size: 10.5px; opacity: .75; }
+#game .g-open { background: #ffd6d6; box-shadow: 0 3px 0 var(--ink); } #game .g-won { background: var(--mint); } #game .g-lock { opacity: .55; }
+
 /* evolution */
 #game .g-evo-mon > div { position: absolute; inset: 0; }
 #game .g-evo-a { animation: g-evo-out 2s ease-in forwards; }

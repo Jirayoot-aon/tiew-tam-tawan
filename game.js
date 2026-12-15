@@ -4,7 +4,7 @@
 const Game = (() => {
   const { EL, SPECIES, BOSSES, CITIES, cityGuardian, render } = GHOSTS;
   const KEY = 'ghost-trip-v1';
-  const fresh = () => ({ v: 1, balls: 10, candy: 3, cells: {}, cities: {}, countries: [], mons: {}, partner: null, petDay: '', walkM: 0, walkCarry: 0 });
+  const fresh = () => ({ v: 1, balls: 10, candy: 3, cells: {}, cities: {}, countries: [], mons: {}, partner: null, petDay: '', walkM: 0, walkCarry: 0, team: [], badges: {}, tripWins: {} });
   const load = () => { try { return Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || 'null') || {}); } catch { return fresh(); } };
   let S = load();
   const save = () => localStorage.setItem(KEY, JSON.stringify(S));
@@ -12,11 +12,11 @@ const Game = (() => {
   const rnd = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
   const TIER = {
-    common: { label: 'ธรรมดา', rate: 0.7, speed: 0.9, base: 60 },
-    mid: { label: 'กลาง', rate: 0.5, speed: 1.2, base: 120 },
-    high: { label: 'สูง', rate: 0.36, speed: 1.5, base: 200 },
-    city: { label: 'ประจำเมือง', rate: 0.5, speed: 1.2, base: 140 },
-    boss: { label: 'BOSS', rate: 0.3, speed: 1.9, base: 500 },
+    common: { label: 'ธรรมดา', rate: 0.7, speed: 0.9, base: 60, tb: 0, wild: -2 },
+    mid: { label: 'กลาง', rate: 0.5, speed: 1.2, base: 120, tb: 3, wild: 0 },
+    high: { label: 'สูง', rate: 0.36, speed: 1.5, base: 200, tb: 6, wild: 2 },
+    city: { label: 'ประจำเมือง', rate: 0.5, speed: 1.2, base: 140, tb: 4, wild: 1 },
+    boss: { label: 'BOSS', rate: 0.3, speed: 1.9, base: 500, tb: 12, wild: 4 },
   };
   const CITY_MATCH = {
     bangkok: /กรุงเทพ|bangkok/i, chiangmai: /เชียงใหม่|chiang mai/i, phuket: /ภูเก็ต|phuket/i, ayutthaya: /อยุธยา|ayutthaya/i,
@@ -64,11 +64,13 @@ const Game = (() => {
       <div id="gBall"></div>
       <div class="g-hint">ปัดลูกแก้วขึ้นไปหาภูต 👆<br><small>โยนตอนวงเล็ก โอกาสจับสูงขึ้น</small></div>
       <div class="g-fx" id="gFx"></div>
-    </div>`;
+      <div class="g-choice" id="gChoice"></div>
+    </div>
+    <div id="gBat" class="g-scr hidden"></div>`;
   document.body.appendChild(root);
   const $g = (s) => root.querySelector(s);
   const main = $g('#gMain'), encScr = $g('#gEnc');
-  function show(which) { main.classList.toggle('hidden', which !== 'main'); encScr.classList.toggle('hidden', which !== 'enc'); }
+  function show(which) { main.classList.toggle('hidden', which !== 'main'); encScr.classList.toggle('hidden', which !== 'enc'); $g('#gBat').classList.toggle('hidden', which !== 'bat'); }
   function open() { root.classList.remove('hidden'); renderHome(); }
   function close() { root.classList.add('hidden'); enc = null; }
 
@@ -95,10 +97,11 @@ const Game = (() => {
     }
     main.innerHTML = `
       <div class="g-top"><button class="g-x" data-g="close" aria-label="ปิด">✕</button><div class="g-title">🎮 ภูตเที่ยว</div></div>
-      <div class="g-stats"><span>☀️ ลูกแก้ว ${S.balls}</span><span>🍬 ขนม ${S.candy}</span><span>📦 ${ids.length} ตัว</span><span>🏙️ ${Object.keys(S.cities).length} เมือง</span></div>
+      <div class="g-stats"><span>☀️ ลูกแก้ว ${S.balls}</span><span>🍬 ขนม ${S.candy}</span><span>📦 ${ids.length} ตัว</span><span>🏙️ ${Object.keys(S.cities).length} เมือง</span><span>🏅 ${Object.keys(S.badges).length}</span></div>
       ${partner}
       <button class="g-big" data-g="checkin">📡 เช็คอินตรงนี้ หาภูต</button>
       <button class="g-big g-alt" data-g="dex">📦 คลังภูต</button>
+      <button class="g-big g-arena-btn" data-g="arena">⚔️ สนามประลอง <small>ด่านเมือง · ผู้คุมเส้นทาง</small></button>
       <p class="g-note">ภูตเจอได้เฉพาะที่ที่ไปจริง (ใช้ GPS) · ที่เดิมเช็คอินได้วันละครั้ง · เมืองใหม่ = ภูตประจำเมือง · ประเทศใหม่ = บอส ☀️<br>
       คู่หูได้แต้มทุกครั้งที่เช็คอิน · เดินครบ 1 กม. ได้ขนม 1 ชิ้น (เดินแล้ว ${(S.walkM / 1000).toFixed(1)} กม.)</p>`;
     show('main');
@@ -173,6 +176,7 @@ const Game = (() => {
         <div class="g-sub">จับได้ ${m.n} ตัว · ตัวแรกที่ ${esc(m.place || '-')}${m.city ? ', ' + esc(m.city) : ''} · ${new Date(m.at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })}</div>
         ${forms}
         ${S.partner === id ? '<div class="g-badge">⭐ คู่หูตอนนี้</div>' : `<button class="g-big" data-g="setPartner" data-id="${esc(id)}">⭐ ตั้งเป็นคู่หู</button>`}
+        <button class="g-big g-alt" data-g="team" data-id="${esc(id)}" style="margin-top:10px">${teamIds().includes(id) ? '➖ เอาออกจากทีมต่อสู้' : '⚔️ ใส่ในทีมต่อสู้'}</button>
       </div>
       <p class="g-note">โตได้ 2 ทาง: เป็นคู่หูแล้วพาไปเที่ยว/ให้ขนม หรือจับตัวซ้ำ (ตัวละ +250 แต้ม)</p>`;
     show('main');
@@ -264,16 +268,42 @@ const Game = (() => {
 
   function startEncounter(id, ctx) {
     const d = defOf(id), boss = d.tier === 'boss';
-    enc = { id, d, ctx, boss, gold: boss ? 3 : 0, throws: 0, busy: false, t0: performance.now(), power: TIER[d.tier].base + Math.round(Math.random() * 60) };
+    const hasTeam = Object.keys(S.mons).length > 0;
+    enc = { id, d, ctx, boss, gold: boss ? 3 : 0, throws: 0, busy: false, t0: performance.now(), power: TIER[d.tier].base + Math.round(Math.random() * 60),
+      phase: 'choose', weak: false, fierce: hasTeam && ['mid', 'high', 'city'].includes(d.tier) && Math.random() < 0.3 };
     const h = new Date().getHours();
     encScr.classList.toggle('g-night', h >= 19 || h < 5);
     $g('#gEncName').textContent = d.names[0];
     $g('#gEncSub').innerHTML = `<span class="g-tier g-t-${d.tier}">${TIER[d.tier].label}</span> ${elTxt(d)} · 💪 ${enc.power}<br><small>${esc(ctx.why)} · ${esc(ctx.place)}</small>`;
     monEl.innerHTML = `<div id="gRing"></div>${art(id, boss ? 2 : 0)}<div class="g-shadow"></div>`;
     ball.innerHTML = BALL(boss);
-    resetBall(); updBalls(); show('enc');
+    resetBall(); updBalls(); setChoice(true); show('enc');
     msg(boss ? '👑 บอสปรากฏตัว!' : d.tier === 'city' ? '🏙️ ภูตประจำเมือง!' : d.tier === 'high' ? '🌟 ภูตหายาก!' : 'ภูตป่าโผล่มาแล้ว!');
     requestAnimationFrame(loop);
+  }
+  // before throwing: catch right away, or fight first so it gets weak (a fierce one must be beaten first)
+  function setChoice(on) {
+    encScr.classList.toggle('g-choosing', on);
+    if (!on) return;
+    const hasTeam = Object.keys(S.mons).length > 0;
+    $g('#gChoice').innerHTML = `${enc.fierce ? '<div class="g-fierce">😠 ภูตดุ! ต้องสู้ให้ชนะก่อนถึงจะจับได้</div>' : ''}
+      <div class="g-row">${enc.fierce ? '' : '<button class="g-big g-alt" data-g="catchNow">☀️ จับเลย</button>'}
+      <button class="g-big" data-g="fightWild" ${hasTeam ? '' : 'disabled'}>⚔️ สู้ก่อน</button></div>
+      <div class="g-sub">${hasTeam ? 'ชนะแล้วภูตจะอ่อนแรง จับง่ายขึ้นเกือบ 2 เท่า' : 'ยังไม่มีภูตไว้สู้ — จับตัวแรกก่อนนะ'}</div>`;
+  }
+  function fightWild() {
+    const L = Math.max(1, avgLv() + TIER[enc.d.tier].wild + Math.floor(Math.random() * 3) - 1);
+    const e = enc;
+    startBattle({
+      title: e.boss ? '👑 สู้กับบอส' : '⚔️ สู้กับภูตป่า', foe: [fighter(e.id, L, e.boss ? 2 : 0)],
+      onEnd: (win) => {
+        if (!win) { enc = null; renderHome(); return toast(`${e.d.names[0]} หนีไปแล้ว 💨`, 2500); }
+        enc = e; enc.weak = true; enc.phase = 'catch'; enc.busy = false;
+        setChoice(false); resetBall(); updBalls(); show('enc');
+        msg('อ่อนแรงแล้ว! จับง่ายขึ้นมาก 💫', 1800);
+        requestAnimationFrame(loop);
+      },
+    });
   }
   const ammo = () => (enc.boss ? enc.gold : S.balls);
   const updBalls = () => { $g('#gBalls').textContent = enc.boss ? `🌟 ทองคำ × ${enc.gold}` : `☀️ × ${S.balls}`; };
@@ -285,7 +315,7 @@ const Game = (() => {
     if (!enc || encScr.classList.contains('hidden') || root.classList.contains('hidden')) return;
     const t = (now - enc.t0) / 1000, W = innerWidth;
     if (!enc.busy) {
-      monX = W / 2 + Math.sin(t * TIER[enc.d.tier].speed) * W * 0.22;
+      monX = W / 2 + Math.sin(t * TIER[enc.d.tier].speed * (enc.weak ? 0.5 : 1)) * W * 0.22;
       ringS = 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(t * 2.4));
     }
     monEl.style.left = monX + 'px';
@@ -299,7 +329,7 @@ const Game = (() => {
   }
   function resetBall() { ball.classList.remove('g-wob'); ball.style.transition = 'none'; ball.style.transform = 'translate(0,0) scale(1)'; ball.style.opacity = 1; }
   ball.addEventListener('pointerdown', (e) => {
-    if (!enc || enc.busy || ammo() <= 0) return;
+    if (!enc || enc.busy || enc.phase !== 'catch' || ammo() <= 0) return;
     ball.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY };
   });
@@ -326,7 +356,7 @@ const Game = (() => {
       ball.style.transition = 'transform .25s';
       ball.style.transform = `translate(${landX - startX}px, ${-rise + 40}px) scale(.6)`;
       ball.classList.add('g-wob');
-      const chance = Math.min(0.95, TIER[enc.d.tier].rate * (1 + (1 - ringNow)));
+      const chance = Math.min(0.95, TIER[enc.d.tier].rate * (1 + (1 - ringNow)) * (enc.weak ? 1.8 : 1));
       if (ringNow < 0.5) msg('ยอดเยี่ยม! ✨'); else if (ringNow < 0.75) msg('ดีมาก! 👍');
       setTimeout(() => {
         ball.classList.remove('g-wob');
@@ -396,6 +426,201 @@ const Game = (() => {
   }
   let evoThen = renderHome;
 
+  /* ---------------- battles: turn-based, one finger ---------------- */
+  const ALL_EL = Object.keys(EL);
+  const ADV = { fire: ['leaf'], leaf: ['water', 'rock'], water: ['fire', 'rock'], wind: ['light'], light: ['wind', 'moon'], volt: ['water', 'wind'], rock: ['fire', 'volt'],
+    sun: ALL_EL.filter((e) => e !== 'sun'), moon: ALL_EL.filter((e) => e !== 'moon') };
+  const mult = (a, d) => (ADV[a]?.includes(d) ? 2 : d === 'sun' || d === 'moon' ? 1 : ADV[d]?.includes(a) ? 0.5 : 1);
+  const stForLv = (lv) => (lv >= 25 ? 2 : lv >= 10 ? 1 : 0);
+  const FOE_POOL = ['cat', 'bunny', 'chick', 'octo', 'turtle', 'panda', 'elephant'];
+  const shuffled = (a) => a.map((x) => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map((p) => p[1]);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function fighter(id, lv, st) {
+    const d = defOf(id), tb = TIER[d.tier].tb, max = 60 + lv * 8 + st * 20 + tb * 4;
+    return { id, lv, st, el: d.el, name: d.names[Math.min(st, d.names.length - 1)], hp: max, max, atk: 10 + lv * 2 + st * 6 + tb, charge: 0, guard: false };
+  }
+  function teamIds() {
+    const t = (S.team || []).filter((id) => S.mons[id]);
+    if (t.length) return t;
+    return Object.keys(S.mons).sort((a, b) => (b === S.partner) - (a === S.partner) || S.mons[b].xp - S.mons[a].xp).slice(0, 3);
+  }
+  const myTeam = () => teamIds().map((id) => fighter(id, levelOf(S.mons[id].xp).lv, stageOf(id, S.mons[id].xp)));
+  function avgLv() { const t = teamIds(); return t.length ? Math.round(t.reduce((s, id) => s + levelOf(S.mons[id].xp).lv, 0) / t.length) : 1; }
+
+  let B = null;
+  const batEl = $g('#gBat');
+  function startBattle({ title, foe, onEnd, reward, repeat = false }) {
+    const me = myTeam();
+    if (!me.length) return toast('ยังไม่มีภูตในทีม — จับภูตก่อนนะ', 3000);
+    B = { title, me, foe, mi: 0, fi: 0, busy: false, onEnd, reward, repeat, log: `${foe[0].name} ท้าสู้! เลือกท่าได้เลย` };
+    root.classList.remove('hidden');
+    renderBattle();
+    show('bat');
+  }
+  function hpBox(f, team, idx, mine) {
+    const pct = (f.hp / f.max) * 100;
+    return `<div class="g-hpbox"><div class="g-hpn"><b>${esc(f.name)}</b><small>Lv ${f.lv} ${EL[f.el][0]}</small></div>
+      <div class="g-hp"><span style="width:${pct}%;background:${pct > 50 ? '#2bb673' : pct > 20 ? '#ffb020' : '#ff4d4d'}"></span></div>
+      <div class="g-hpn"><small>${f.hp}/${f.max}</small><span class="g-dots">${team.map((x, i) => `<i class="${x.hp <= 0 ? 'g-ko' : i === idx ? 'g-cur' : ''}"></i>`).join('')}</span>
+      ${mine ? `<small class="g-chg">💥 ${'●'.repeat(f.charge)}${'○'.repeat(2 - f.charge)}</small>` : ''}</div></div>`;
+  }
+  function renderBattle() {
+    const me = B.me[B.mi], foe = B.foe[B.fi];
+    batEl.innerHTML = `
+      <div class="g-top"><button class="g-x" data-b="flee" aria-label="ยอมแพ้">🏳️</button><div class="g-title">${esc(B.title)}</div></div>
+      <div class="g-arena">
+        <div class="g-foe">${hpBox(foe, B.foe, B.fi, false)}<div class="g-fmon" id="gFoeMon">${art(foe.id, foe.st)}</div></div>
+        <div class="g-me"><div class="g-fmon" id="gMeMon">${art(me.id, me.st)}</div>${hpBox(me, B.me, B.mi, true)}</div>
+      </div>
+      <div class="g-log" id="gLog">${esc(B.log)}</div>
+      <div class="g-acts ${B.busy ? 'g-busy' : ''}">
+        <button data-b="atk">👊 ตี<small>ชาร์จ +1</small></button>
+        <button data-b="sp" ${me.charge < 2 ? 'disabled' : ''}>💥 ท่า${EL[me.el][1]}<small>${me.charge < 2 ? `ชาร์จ ${me.charge}/2` : 'พร้อมแล้ว!'}</small></button>
+        <button data-b="def">🛡️ ป้องกัน<small>รับแค่ 40%</small></button>
+      </div>
+      <div class="g-swap ${B.busy ? 'g-busy' : ''}">${B.me.map((f, i) => `<button data-swap="${i}" ${f.hp <= 0 || i === B.mi ? 'disabled' : ''}><div class="g-sm">${art(f.id, f.st)}</div><small>${f.hp <= 0 ? 'หมดแรง' : i === B.mi ? 'กำลังสู้' : 'สลับตัว'}</small></button>`).join('')}</div>
+      <p class="g-note">ธาตุแพ้ทาง ตีถูกทางแรง ×2: 🔥›🌿›💧›🔥 · 🍃⇄✨ · ⚡›💧🍃 · 🪨›🔥⚡ · 🌿💧›🪨 · บอส ☀️🌙 แรงกับทุกธาตุ</p>`;
+  }
+  function say(t) { B.log = t; const l = $g('#gLog'); if (l) l.textContent = t; }
+  function pop(el, t, big) {
+    if (!el) return;
+    const s = document.createElement('div');
+    s.className = 'g-dmg' + (big ? ' g-dmg-big' : '');
+    s.textContent = t;
+    el.appendChild(s);
+  }
+  async function move(att, def, type, mine) {
+    att.guard = false;
+    const attEl = $g(mine ? '#gMeMon' : '#gFoeMon'), defEl = $g(mine ? '#gFoeMon' : '#gMeMon');
+    if (type === 'def') {
+      att.guard = true; att.charge = Math.min(2, att.charge + 1);
+      attEl?.classList.add('g-guard'); say(`${att.name} ตั้งท่าป้องกัน 🛡️`);
+      await wait(850); return;
+    }
+    const sp = type === 'sp', m = mult(att.el, def.el);
+    att.charge = sp ? 0 : Math.min(2, att.charge + 1);
+    let dmg = Math.max(1, Math.round(att.atk * (sp ? 2.2 : 1) * m * (0.85 + Math.random() * 0.3)));
+    if (def.guard) dmg = Math.max(1, Math.round(dmg * 0.4));
+    attEl?.classList.add(mine ? 'g-lunge-up' : 'g-lunge-down');
+    if (sp) fxAt(attEl, EL[att.el][0]);
+    await wait(280);
+    def.hp = Math.max(0, def.hp - dmg);
+    defEl?.classList.add('g-shake');
+    pop(defEl, `-${dmg}`, sp || m > 1);
+    say(`${att.name} ${sp ? `ใช้ท่า${EL[att.el][1]} ${EL[att.el][0]}` : 'โจมตี'}!${m > 1 ? ' ได้ผลดีมาก!' : m < 1 ? ' ไม่ค่อยได้ผล…' : ''}${def.guard ? ' (โดนกันไว้)' : ''}`);
+    await wait(800);
+    renderBattle();
+    await wait(200);
+  }
+  function fxAt(el, ch) {
+    if (!el) return;
+    for (let i = 0; i < 6; i++) {
+      const s = document.createElement('span');
+      s.className = 'g-spfx'; s.textContent = ch;
+      s.style.setProperty('--dx', `${(Math.random() - 0.5) * 160}px`); s.style.setProperty('--dy', `${(Math.random() - 0.5) * 160}px`);
+      el.appendChild(s);
+    }
+  }
+  async function faint(mine) {
+    const team = mine ? B.me : B.foe, k = mine ? 'mi' : 'fi';
+    say(`${team[B[k]].name} หมดแรง! 💫`); renderBattle(); await wait(900);
+    const nxt = team.findIndex((f) => f.hp > 0);
+    if (nxt < 0) return false;
+    B[k] = nxt;
+    say(mine ? `ไปเลย ${team[nxt].name}!` : `ฝ่ายตรงข้ามส่ง ${team[nxt].name} ออกมา!`);
+    renderBattle(); await wait(800);
+    return true;
+  }
+  async function turn(action, swapTo) {
+    if (!B || B.busy) return;
+    B.busy = true;
+    root.querySelectorAll('.g-acts, .g-swap').forEach((el) => el.classList.add('g-busy'));
+    const me = () => B.me[B.mi], foe = () => B.foe[B.fi];
+    if (action === 'swap') { B.mi = swapTo; say(`กลับมาก่อน! ไปเลย ${me().name}!`); renderBattle(); await wait(800); }
+    else {
+      await move(me(), foe(), action, true);
+      if (foe().hp <= 0 && !(await faint(false))) return finish(true);
+    }
+    const f = foe();
+    const ai = f.charge >= 2 && Math.random() < 0.7 ? 'sp' : f.hp < f.max * 0.3 && Math.random() < 0.3 ? 'def' : 'atk';
+    await move(f, me(), ai, false);
+    if (me().hp <= 0 && !(await faint(true))) return finish(false);
+    B.busy = false;
+    renderBattle();
+  }
+  function finish(win) {
+    // rematches of a gym / route already beaten give a quarter, so points still come mostly from travelling
+    const xp = Math.round(B.foe.reduce((s, f) => s + f.lv * 12 + 20, 0) * (win ? 1 : 0.3) * (B.repeat ? 0.25 : 1));
+    for (const f of B.me) if (S.mons[f.id]) gainXp(f.id, xp);
+    const extra = win && B.reward ? B.reward() : '';
+    save();
+    const { onEnd } = B, shown = B.me.find((f) => f.hp > 0) || B.me[0];
+    B.busy = true;
+    B.done = () => { B = null; evoQueue.length ? showEvo(() => onEnd(win)) : onEnd(win); };
+    batEl.innerHTML = `<div class="g-card g-center g-result" style="margin-top:12vh">
+      <div class="g-big-t">${win ? '🏆 ชนะแล้ว!' : '💫 แพ้ซะแล้ว…'}</div>
+      <div class="g-pmon">${art(shown.id, shown.st)}</div>
+      <div class="g-stats g-center-row"><span>ทีมได้ตัวละ +${xp} แต้ม</span>${extra}</div>
+      ${win ? '' : '<div class="g-sub">เลี้ยงทีมให้เก่งขึ้น หรือจัดทีมให้ถูกธาตุ แล้วกลับมาสู้ใหม่นะ</div>'}
+      <button class="g-big" data-b="done">ไปต่อ</button></div>`;
+  }
+
+  /* ---------------- arena: city gyms + trip route guardians ---------------- */
+  const ROUTE = [['ผู้คุมด่าน 1', 3], ['ผู้คุมด่าน 2', 6], ['👑 บอสปลายทาง', 10]];
+  function gymBattle(city) {
+    const L = avgLv() + 2, pool = shuffled(FOE_POOL);
+    startBattle({
+      title: `🏯 ด่าน${city}`, repeat: !!S.badges[city],
+      foe: [fighter(pool[0], L - 1, stForLv(L - 1)), fighter(pool[1], L, stForLv(L)), fighter(cityIdOf(city, {}), L + 1, 2)],
+      reward: () => {
+        if (S.badges[city]) return '';
+        S.badges[city] = Date.now(); S.balls += 10; S.candy += 5;
+        return `<span class="g-hot">🏅 ได้เหรียญตรา${esc(city)}!</span><span>☀️+10 🍬+5</span>`;
+      },
+      onEnd: renderArena,
+    });
+  }
+  function tripBattle(tripId, name, step) {
+    const L = avgLv() + [0, 2, 4][step];
+    const foe = shuffled(FOE_POOL).slice(0, step + 1).map((id, i) => fighter(id, L - 1 + i, stForLv(L - 1 + i)));
+    if (step === 2) foe[2] = fighter(rnd(BOSSES).id, L + 2, 2);
+    startBattle({
+      title: `🗺️ ${name} · ${ROUTE[step][0]}`, foe, repeat: !!S.tripWins[tripId]?.[step],
+      reward: () => {
+        const w = (S.tripWins[tripId] = S.tripWins[tripId] || [false, false, false]);
+        if (w[step]) return '';
+        w[step] = true; S.balls += 5 * (step + 1); S.candy += 2 * (step + 1);
+        return `<span class="g-hot">${step === 2 ? '⭐ ทริปนี้ได้ดาว!' : '✅ ผ่านด่านแล้ว!'}</span><span>☀️+${5 * (step + 1)} 🍬+${2 * (step + 1)}</span>`;
+      },
+      onEnd: renderArena,
+    });
+  }
+  async function renderArena() {
+    const t = teamIds(), L = avgLv();
+    const trips = (await dbAll('trips')).sort((a, b) => b.created - a.created), pins = await dbAll('pins');
+    const cities = Object.keys(S.cities).sort((a, b) => S.cities[b] - S.cities[a]);
+    const tripRow = (tr) => {
+      const n = pins.filter((p) => p.tripId === tr.id).length, w = S.tripWins[tr.id] || [];
+      return `<div class="g-trip"><div><b>${w[2] ? '⭐ ' : ''}📖 ${esc(tr.name)}</b> <span class="g-sc">· ปักแล้ว ${n} ที่</span></div><div class="g-steps">${ROUTE.map(([lab, need], i) => {
+        if (w[i] || (n >= need && (i === 0 || w[i - 1]))) return `<button class="g-step ${w[i] ? 'g-won' : 'g-open'}" data-trip="${tr.id}" data-step="${i}" data-name="${esc(tr.name)}" ${t.length ? '' : 'disabled'}>${w[i] ? '✅' : '⚔️'} ${lab}<small>${w[i] ? 'สู้ซ้ำได้' : `ศัตรู Lv ~${L + [0, 2, 4][i]}`}</small></button>`;
+        return `<div class="g-step g-lock">🔒 ${lab}<small>${n < need ? `ปักอีก ${need - n} ที่` : 'ผ่านด่านก่อนหน้าก่อน'}</small></div>`;
+      }).join('')}</div></div>`;
+    };
+    main.innerHTML = `
+      <div class="g-top"><button class="g-x" data-g="home" aria-label="กลับ">‹</button><div class="g-title">⚔️ สนามประลอง</div></div>
+      <div class="g-card"><h4>ทีมของเรา (${t.length}/3) · Lv เฉลี่ย ${L}</h4>
+        ${t.length ? `<div class="g-grid">${t.map((id) => slot(id, '')).join('')}</div>` : '<p class="g-note">ยังไม่มีภูต — เช็คอินจับตัวแรกก่อนนะ</p>'}
+        <p class="g-note">จัดทีม: เข้า 📦 คลังภูต → แตะภูต → "ใส่ในทีมต่อสู้" · ทุกตัวในทีมได้แต้มทุกครั้งที่สู้</p></div>
+      <div class="g-card"><h4>🏯 ด่านประจำเมือง <small>· เหรียญตรา ${Object.keys(S.badges).length}/${cities.length}</small></h4>
+        ${cities.length ? cities.map((c) => `<div class="g-line"><div><b>${S.badges[c] ? '🏅' : '🏯'} ${esc(c)}</b><div class="g-sc">${S.badges[c] ? 'ได้เหรียญตราแล้ว · สู้ซ้ำเก็บแต้มได้' : `ศัตรู 3 ตัว Lv ~${L + 2} · หัวหน้าด่านคือภูตประจำเมืองร่าง 3`}</div></div>
+          <button class="g-btn" data-gym="${esc(c)}" ${t.length ? '' : 'disabled'}>${S.badges[c] ? 'สู้ซ้ำ' : 'ท้าสู้'}</button></div>`).join('') : '<p class="g-note">เช็คอินในเมืองไหน ด่านของเมืองนั้นจะเปิดให้ท้าสู้</p>'}</div>
+      <div class="g-card"><h4>🗺️ ผู้คุมเส้นทาง</h4>
+        ${trips.length ? trips.map(tripRow).join('') : '<p class="g-note">เริ่มทริปใน 📚 สมุดทริป แล้วปักหมุดระหว่างทาง</p>'}
+        <p class="g-note">ปักหมุดในทริปเดียวกันครบ 3 · 6 · 10 ที่ ด่านจะเปิดทีละด่าน · ชนะบอสปลายทาง ทริปได้ดาว ⭐ ในสมุดทริป</p></div>`;
+    show('main');
+  }
+
   /* ---------------- walking with the partner ---------------- */
   let lastPos = null;
   geo.on('geolocate', (e) => {
@@ -420,8 +645,17 @@ const Game = (() => {
 
   /* ---------------- clicks ---------------- */
   root.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-g],[data-tab],[data-mon]');
-    if (!t) return;
+    const t = e.target.closest('[data-g],[data-tab],[data-mon],[data-b],[data-swap],[data-gym],[data-trip]');
+    if (!t || t.disabled) return;
+    if (t.dataset.b) {
+      const b = t.dataset.b;
+      if (b === 'done') return B?.done();
+      if (b === 'flee') { if (B && !B.busy && confirm('ยอมแพ้และออกจากการต่อสู้?')) finish(false); return; }
+      return turn(b);
+    }
+    if (t.dataset.swap) return turn('swap', +t.dataset.swap);
+    if (t.dataset.gym) return gymBattle(t.dataset.gym);
+    if (t.dataset.trip) return tripBattle(t.dataset.trip, t.dataset.name, +t.dataset.step);
     if (t.dataset.tab) { dexTab = t.dataset.tab; return renderDex(); }
     if (t.dataset.mon) return renderDetail(t.dataset.mon);
     const g = t.dataset.g;
@@ -434,6 +668,16 @@ const Game = (() => {
     if (g === 'run') { msg('หนีมาแล้ว 🏃'); setTimeout(endEnc, 600); }
     if (g === 'afterCatch') (evoQueue.length ? showEvo(renderHome) : renderHome());
     if (g === 'evoNext') showEvo(evoThen);
+    if (g === 'arena') renderArena();
+    if (g === 'catchNow') { enc.phase = 'catch'; setChoice(false); }
+    if (g === 'fightWild') fightWild();
+    if (g === 'team') {
+      const id = t.dataset.id, cur = teamIds();
+      if (cur.includes(id)) S.team = cur.filter((x) => x !== id);
+      else if (cur.length >= 3) return toast('ทีมเต็มแล้ว (3 ตัว) — เอาตัวอื่นออกก่อนนะ', 3000);
+      else S.team = [...cur, id];
+      save(); return renderDetail(id);
+    }
     if (g === 'setPartner') { S.partner = t.dataset.id; save(); toast('⭐ ได้คู่หูใหม่แล้ว'); renderHome(); }
   });
 
@@ -449,8 +693,11 @@ const Game = (() => {
     S.countries = [...new Set([...S.countries, ...(d.countries || [])])];
     S.walkM = Math.max(S.walkM, d.walkM || 0);
     S.partner = S.partner || d.partner;
+    S.badges = { ...(d.badges || {}), ...S.badges };
+    for (const [k, w] of Object.entries(d.tripWins || {})) S.tripWins[k] = [0, 1, 2].map((i) => !!(w[i] || S.tripWins[k]?.[i]));
+    if (!S.team.length && d.team) S.team = d.team;
     save();
   }
 
-  return { open, checkIn, exportData: () => S, importData };
+  return { open, checkIn, exportData: () => S, importData, tripStar: (id) => !!S.tripWins[id]?.[2] };
 })();

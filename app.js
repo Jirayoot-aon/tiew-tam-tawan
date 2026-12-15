@@ -1517,7 +1517,7 @@ async function openList() {
     const isActive = t && t.id === active;
     return `<div class="trip ${isActive ? 'on' : ''}">
       <div class="trip-head">
-        <div class="ttl"><div class="nm">${t ? '📖 ' + esc(t.name) : '📍 หมุดที่ไม่อยู่ในทริป'}${isActive ? '<span class="tag">ทริปตอนนี้</span>' : ''}</div>
+        <div class="ttl"><div class="nm">${t ? '📖 ' + esc(t.name) + (Game.tripStar(t.id) ? ' ⭐' : '') : '📍 หมุดที่ไม่อยู่ในทริป'}${isActive ? '<span class="tag">ทริปตอนนี้</span>' : ''}</div>
           <div class="sub">${dates} · ${ps.length} ที่ ${cc.map(flag).join('')}</div></div>
         ${t ? `<button class="icon sm" data-renametrip="${t.id}" aria-label="แก้ชื่อทริป">✏️</button>` : ''}
       </div>

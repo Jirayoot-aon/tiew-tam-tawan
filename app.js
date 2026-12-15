@@ -109,7 +109,12 @@ map.on('style.load', () => {
   }
 });
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
-map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false }), 'top-right');
+// Location button: follows you as you move (tap again to stop), and opens the "around me" panel.
+const geo = new maplibregl.GeolocateControl({
+  positionOptions: { enableHighAccuracy: true, maximumAge: 5000 },
+  trackUserLocation: true, showAccuracyCircle: true, fitBoundsOptions: { maxZoom: 16 },
+});
+map.addControl(geo, 'top-right');
 
 // Slowly spin the globe until the user touches it.
 let spinning = true;
@@ -157,7 +162,7 @@ function getPosition() {
 }
 
 async function reverseGeocode(lat, lng) {
-  const j = await fetchJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&namedetails=1&accept-language=th,en`);
+  const j = await nomiQueued(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&namedetails=1&accept-language=th,en`);
   const a = j.address || {}, n = j.namedetails || {};
   // A name in kanji/hangul etc. is hard to read: fall back to the district name, which comes in Thai/English.
   const readable = (s) => s && /[฀-๿a-zA-Z]/.test(s);
@@ -221,9 +226,13 @@ const sheet = $('#sheet');
 const body = $('#sheetBody');
 let current = null; // { pin, photos, urls }
 
-function showSheet() { body.scrollTop = 0; sheet.classList.remove('hidden', 'mini'); $('#fabs').classList.add('hidden'); $('#hello').classList.add('hidden'); }
+// geolocateSource: tells the location button this camera move is ours, so it keeps following the user
+const noPadding = () => map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }, { geolocateSource: true });
+function showSheet() { body.scrollTop = 0; sheet.classList.remove('hidden', 'mini', 'half'); noPadding(); $('#fabs').classList.add('hidden'); $('#hello').classList.add('hidden'); }
 function closeSheet() {
   sheet.classList.add('hidden');
+  sheet.classList.remove('half');
+  noPadding();
   $('#fabs').classList.remove('hidden');
   updateCount();
   clearPois();
@@ -350,6 +359,8 @@ body.addEventListener('click', async (e) => {
   if (act === 'close') closeSheet();
   if (act === 'delete') deletePin();
   if (act === 'addExp') addExpense();
+  if (act === 'closeAround') { aroundDismissed = true; closeSheet(); }
+  if (act === 'pinHere' && here) createPin(here.lat, here.lng);
   if (act === 'phrases') openPhrases(current.pin ? langFor(current.pin.cc) : null, current.pin?.id);
   if (act === 'back') { if (current?.backPin) openPin(current.backPin); else openList(); }
   if (act === 'newTrip') { if (await newTrip()) openList(); }
@@ -593,6 +604,8 @@ const CATS = {
   cafe: { group: 1, label: 'คาเฟ่', icon: '☕', color: '#c98b5e', box: 0.012, phrases: ['cafe', 'bakery'] },
   hotel: { group: 2, label: 'ที่พัก', icon: '🛏️', color: '#8a6bff', box: 0.015, phrases: ['hotel', 'hostel', 'guest house'], types: ['hotel', 'hostel', 'guest_house', 'motel', 'apartment'] },
   mart: { group: 2, label: 'ร้านสะดวกซื้อ', icon: '🏪', color: '#2bb673', box: 0.01, phrases: ['convenience store', 'supermarket'], types: ['convenience', 'supermarket'] },
+  market: { group: 2, label: 'ตลาด', icon: '🧺', color: '#e08a2c', box: 0.02, phrases: ['marketplace'], types: ['marketplace'] },
+  fuel: { group: 2, label: 'ปั๊มน้ำมัน', icon: '⛽', color: '#5b6bff', box: 0.02, phrases: ['fuel'], types: ['fuel'], unnamed: true },
   toilet: { group: 2, label: 'ห้องน้ำ', icon: '🚻', color: '#3aa0ff', box: 0.008, phrases: ['toilets'], types: ['toilets'], unnamed: true },
   transit: { group: 2, label: 'สถานีรถ', icon: '🚉', color: '#ffb800', box: 0.012, phrases: ['railway station', 'subway station', 'bus stop'], types: ['station', 'halt', 'stop', 'subway_entrance', 'bus_stop', 'tram_stop'], unnamed: true },
   money: { group: 2, label: 'ATM/แลกเงิน', icon: '🏧', color: '#00b3a4', box: 0.012, phrases: ['atm', 'bureau de change'], types: ['atm', 'bureau_de_change', 'bank'], unnamed: true },
@@ -600,7 +613,7 @@ const CATS = {
 };
 const KIND_TH = {
   hotel: 'โรงแรม', hostel: 'โฮสเทล', guest_house: 'เกสต์เฮาส์/เรียวกัง', motel: 'โมเทล', apartment: 'อพาร์ตเมนต์ให้เช่า',
-  convenience: 'ร้านสะดวกซื้อ', supermarket: 'ซูเปอร์มาร์เก็ต', toilets: 'ห้องน้ำสาธารณะ',
+  convenience: 'ร้านสะดวกซื้อ', supermarket: 'ซูเปอร์มาร์เก็ต', toilets: 'ห้องน้ำสาธารณะ', marketplace: 'ตลาด', fuel: 'ปั๊มน้ำมัน',
   station: 'สถานีรถไฟ/รถไฟฟ้า', halt: 'ป้ายรถไฟ', stop: 'จุดจอดรถ', subway_entrance: 'ทางเข้ารถไฟใต้ดิน', bus_stop: 'ป้ายรถเมล์', tram_stop: 'ป้ายรถราง',
   atm: 'ตู้ ATM', bureau_de_change: 'ร้านแลกเงิน', bank: 'ธนาคาร', pharmacy: 'ร้านขายยา', hospital: 'โรงพยาบาล', clinic: 'คลินิก', doctors: 'คลินิก',
   attraction: 'สถานที่ท่องเที่ยว', museum: 'พิพิธภัณฑ์', viewpoint: 'จุดชมวิว', gallery: 'แกลเลอรี', zoo: 'สวนสัตว์',
@@ -627,15 +640,23 @@ function clearPois() { poiMarkers.forEach((m) => m.remove()); poiMarkers = []; }
 
 // Nominatim asks for at most 1 request per second: queue our calls.
 let nomiQueue = Promise.resolve();
-function nominatim(params, isStale = () => false) {
-  const run = nomiQueue.then(() => {
+function nomiQueued(url, isStale = () => false) {
+  const run = nomiQueue.then(async () => {
     if (isStale()) throw new Error('stale'); // user already switched tab: don't waste our 1 req/s
-    return fetchJSON('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
-    format: 'jsonv2', extratags: 1, namedetails: 1, bounded: 1, limit: 40, 'accept-language': 'th,en', ...params,
-  }), undefined, 15000);
+    try { return await fetchJSON(url, undefined, 12000); }
+    catch (e) {
+      if (isStale()) throw new Error('stale');
+      await new Promise((r) => setTimeout(r, 1500)); // one retry after a pause
+      return fetchJSON(url, undefined, 12000);
+    }
   });
   nomiQueue = run.then(() => new Promise((r) => setTimeout(r, 1100)), (e) => (e.message === 'stale' ? null : new Promise((r) => setTimeout(r, 1100))));
   return run;
+}
+function nominatim(params, isStale) {
+  return nomiQueued('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({
+    format: 'jsonv2', extratags: 1, namedetails: 1, bounded: 1, limit: 40, 'accept-language': 'th,en', ...params,
+  }), isStale);
 }
 
 // Small extra facts from OSM tags, per category.
@@ -647,7 +668,9 @@ function extraInfo(cat, type, t) {
     if (s > 0 && s <= 5) out.push('★'.repeat(s));
     out.push(type === 'hostel' ? '💸 ราคาประหยัด' : type === 'guest_house' ? '💸 ราคาย่อมเยา' : s >= 5 ? '💎 หรู' : s === 4 ? '✨ ระดับดี' : '');
   }
-  if (cat === 'mart' && t.brand) out.push(t.brand);
+  if ((cat === 'mart' || cat === 'fuel') && t.brand) out.push(t.brand);
+  if (cat === 'fuel' && t.compressed_air === 'yes') out.push('มีที่เติมลม');
+  if (cat === 'market' && t.opening_hours && t.opening_hours !== '24/7') out.push(`เปิด ${t.opening_hours}`);
   if (cat === 'toilet') {
     if (t.fee === 'no') out.push('ฟรี');
     if (t.fee === 'yes') out.push('เสียเงิน');
@@ -710,6 +733,7 @@ let activeCat = null;
 async function selectCat(cat) {
   if (!current?.pin) return;
   activeCat = cat;
+  if (current.around) aroundCat = cat;
   const pin = current.pin;
   body.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.cat === cat));
   const box = $('#nearby');
@@ -722,6 +746,11 @@ async function selectCat(cat) {
     return;
   }
   if (current?.pin?.id !== pin.id || activeCat !== cat) return;
+  if (current.around) {
+    list = list.slice(0, 10); // "around me" shows the 10 best/closest
+    const where = $('#aroundCount');
+    if (where) where.textContent = `${CATS[cat].label} ${list.length} ที่ใกล้สุด`;
+  }
   poiList = list;
   const c = CATS[cat];
   const link = (href, text) => `<a class="chip" target="_blank" rel="noopener" href="${href}">${text}</a>`;
@@ -735,8 +764,9 @@ async function selectCat(cat) {
     if (cat === 'hotel') {
       buttons.push(link(gmapsReview(q, pin.area), '💰 ดูราคา/รีวิว'));
       buttons.push(link(`https://www.booking.com/searchresults.th.html?ss=${encodeURIComponent([q, pin.area].join(' '))}`, '🏨 Booking'));
-    } else if (c.group === 1 || cat === 'health') {
-      if (q) buttons.push(link(gmapsReview(q, pin.area), '⭐ รีวิว'));
+    } else if (q) {
+      // stars, reviews, photos and price level live in Google Maps (free version can't pull them in)
+      buttons.push(link(gmapsReview(q, pin.area), ['food', 'cafe'].includes(cat) ? '⭐ ดาว/รีวิว/ราคา' : '⭐ ดาว/รีวิว'));
     }
     buttons.push(link(gmapsDir(p.lat, p.lng, p.dist < 2500 ? 'walking' : 'transit'), '🧭 ไปยังไง'));
     buttons.push(`<button class="chip" data-fly="${esc(p.id)}">📍 แผนที่</button>`);
@@ -772,7 +802,67 @@ function flyToPoi(id) {
   if (m && !m.getPopup().isOpen()) m.togglePopup();
 }
 
-/* ---------------- expenses ---------------- */
+/* ---------------- around me (live list that follows the GPS) ---------------- */
+const AROUND = ['sights', 'food', 'cafe', 'mart', 'market', 'health', 'fuel', 'hotel'];
+const AROUND_MOVE_M = 300;      // reload the list after walking this far...
+const AROUND_MIN_MS = 20000;    // ...but not more often than this (free servers, 1 request/second)
+let here = null;                // latest GPS fix
+let aroundFrom = null;          // where the shown list was loaded
+let aroundLoadedAt = 0;
+let aroundDismissed = false;    // user closed the panel while tracking
+let aroundCat = 'food';
+
+geo.on('trackuserlocationstart', () => { aroundDismissed = false; stopSpin(); });
+geo.on('geolocate', (e) => {
+  here = { lat: e.coords.latitude, lng: e.coords.longitude };
+  if (aroundDismissed) return;
+  if (!current?.around) {
+    if (!sheet.classList.contains('hidden')) return; // busy with a pin, the trip book or phrases
+    openAround();
+  } else if (distM(aroundFrom.lat, aroundFrom.lng, here.lat, here.lng) > AROUND_MOVE_M) {
+    const wait = AROUND_MIN_MS - (Date.now() - aroundLoadedAt);
+    if (wait <= 0) refreshAround();
+    else if (!aroundTimer) aroundTimer = setTimeout(() => { aroundTimer = null; if (current?.around) refreshAround(); }, wait);
+  }
+});
+let aroundTimer = null;
+geo.on('error', () => toast('หาตำแหน่งไม่ได้ — เปิด GPS และอนุญาตตำแหน่งให้เบราว์เซอร์ก่อนนะ', 4000));
+
+function openAround() {
+  if (current) current.urls.forEach(URL.revokeObjectURL);
+  clearPois();
+  body.innerHTML = `
+    <div class="head">
+      <div class="ttl"><div class="big" style="font-size:20px">📡 รอบตัวตอนนี้</div>
+        <div class="sub" id="aroundWhere">กำลังดูว่าอยู่แถวไหน...</div></div>
+      <button class="icon" data-act="closeAround" aria-label="ปิด">✕</button>
+    </div>
+    <div class="tabs" style="margin-top:10px">${AROUND.map((k) => `<button data-cat="${k}" style="--c:${CATS[k].color}">${CATS[k].icon} ${CATS[k].label}</button>`).join('')}</div>
+    <div class="tabs-title" id="aroundCount"></div>
+    <div id="nearby"></div>
+    <div class="row" style="margin-top:6px"><button class="primary" data-act="pinHere">📍 ปักหมุดตรงนี้</button></div>
+    <p class="note">รายการอัปเดตเองเมื่อเดินไปได้ราว 300 ม. · ดาว รีวิว และราคา กดดูใน Google Maps</p>`;
+  showSheet();
+  sheet.classList.add('half');
+  map.setPadding({ top: 0, left: 0, right: 0, bottom: Math.round(window.innerHeight * 0.42) }, { geolocateSource: true });
+  refreshAround();
+}
+
+async function refreshAround() {
+  if (!here) return;
+  aroundFrom = { ...here };
+  aroundLoadedAt = Date.now();
+  // ~200 m grid: standing still or drifting a little reuses the cached list
+  const g = (x) => (Math.round(x / 0.002) * 0.002).toFixed(3);
+  const pin = { id: `here:${g(here.lat)},${g(here.lng)}`, lat: here.lat, lng: here.lng, area: '' };
+  current = { pin, around: true, photos: [], urls: [] };
+  try {
+    const r = await cached(`rev-${pin.id}`, 864e5, () => reverseGeocode(pin.lat, pin.lng));
+    pin.area = r.area;
+    if (current?.pin === pin && $('#aroundWhere')) $('#aroundWhere').textContent = `${flag(r.cc)} แถว ${[r.name, r.area].filter(Boolean).join(', ')}`;
+  } catch { if ($('#aroundWhere')) $('#aroundWhere').textContent = 'ไม่รู้ชื่อย่าน (เน็ตไม่ดี?)'; }
+  if (current?.pin === pin) selectCat(aroundCat);
+}
 const EXP_CATS = {
   food: ['🍜', 'กิน', '#ff5a7a'], transport: ['🚕', 'เดินทาง', '#ffb800'], stay: ['🛏️', 'ที่พัก', '#8a6bff'],
   shop: ['🛍️', 'ช้อป', '#3aa0ff'], fun: ['🎟️', 'เที่ยว', '#2bb673'], other: ['✨', 'อื่นๆ', '#c9b6ff'],

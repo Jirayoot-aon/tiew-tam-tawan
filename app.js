@@ -351,6 +351,9 @@ async function pinFromShared(text) {
     toast('หาตำแหน่งไม่ได้ เลยค้นชื่อร้านให้แทน', 3500);
   }
 }
+const ASK_KEY = 'ask-pending';
+let askBack = null; // visibilitychange handler of the open "ปักหมุดตรงนี้" sheet
+document.addEventListener('visibilitychange', () => askBack?.());
 function askPlaceName(lat, lng, acc, opts = {}) {
   closeSheet();
   searchMarker?.remove();
@@ -365,6 +368,7 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     <h3>✏️ ที่นี่ชื่ออะไร</h3>
     ${opts.note ? `<p class="card hint ask-note">${esc(opts.note)}</p>` : ''}
     <input id="askName" class="ask-name" value="${esc(opts.name || '')}" placeholder="พิมพ์เอง เช่น ส้มตำป้าแดง, จุดแวะริมทาง" enterkeyhint="done">
+    <button class="ask-pastebig hidden" id="askPasteBig" data-ask="paste">📋 วางชื่อร้านที่คัดลอกมา<small>แตะตรงนี้เลย</small></button>
     <div class="row ask-quick">${QUICK_NAMES.map(([ic, t]) => `<button class="chip" data-quick="${t}">${ic} ${t}</button>`).join('')}</div>
     <button class="primary ask-go" data-ask="go">📍 ปักหมุด</button>
     <div class="ask-g">
@@ -379,7 +383,24 @@ function askPlaceName(lat, lng, acc, opts = {}) {
   sheet.classList.add('half');
   // after showSheet (it resets the padding, which would cancel a running flight); keep the 📌 above the sheet
   map.flyTo({ center: [lng, lat], zoom: 17, speed: 1.6, offset: [0, -innerHeight * 0.25] });
+  // remember this half-made pin: if the phone closes the app while we're in Google Maps, reopen it on return
+  localStorage.setItem(ASK_KEY, JSON.stringify({ lat, lng, acc, name: opts.name || '', t: Date.now() }));
   const nameEl = $('#askName');
+  // back from Google Maps (or any other app): put a big paste button right under the name box
+  const showBack = () => {
+    const b = $('#askPasteBig');
+    if (!b || nameEl.value.trim()) return;
+    b.classList.remove('hidden');
+    sheet.classList.remove('mini');
+    body.scrollTop = 0;
+    toast('กลับมาแล้ว 👋 แตะ 📋 เพื่อวางชื่อร้าน', 3000);
+  };
+  let left = false;
+  askBack = () => {
+    if (document.visibilityState === 'hidden') left = true;
+    else if (left) { left = false; showBack(); }
+  };
+  if (opts.back) setTimeout(showBack, 400);
   const done = (la, ln, name) => { body.onclick = null; searchMarker?.remove(); searchMarker = null; closeSheet(); createPin(la, ln, name || null); };
   body.onclick = (e) => {
     const q = e.target.closest('[data-quick]'), a = e.target.closest('[data-ask]'), n = e.target.closest('[data-near]');
@@ -409,7 +430,7 @@ function askPlaceName(lat, lng, acc, opts = {}) {
       body.onclick = null;
       return askPlaceName(s.lat, s.lng, null, { name: s.name, note: `📌 ย้ายหมุดไปตามตำแหน่งในลิงก์ (ห่างจากเดิม ${Math.round(distM(lat, lng, s.lat, s.lng))} ม.)` });
     }
-    if (s.name) { nameEl.value = s.name; toast('ใส่ชื่อจาก Google Maps แล้ว ✨'); }
+    if (s.name) { nameEl.value = s.name; $('#askPasteBig')?.classList.add('hidden'); toast('ใส่ชื่อจาก Google Maps แล้ว ✨ กด 📍 ปักหมุด ได้เลย'); }
     else toast('ไม่เจอชื่อในข้อความที่วาง ลองคัดลอกใหม่อีกครั้ง', 3500);
   }
   reverseGeocode(lat, lng).then((r) => {
@@ -769,6 +790,8 @@ let current = null; // { pin, photos, urls }
 const noPadding = () => map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }, { geolocateSource: true });
 function showSheet() { body.scrollTop = 0; sheet.classList.remove('hidden', 'mini', 'half'); noPadding(); $('#fabs').classList.add('hidden'); $('#hello').classList.add('hidden'); }
 function closeSheet() {
+  askBack = null;
+  localStorage.removeItem(ASK_KEY);
   sheet.classList.add('hidden');
   sheet.classList.remove('half');
   noPadding();
@@ -1819,9 +1842,13 @@ map.on('click', 'visited-fill', (e) => {
   // opened by "Share → เที่ยวไปตามตะวัน" from Google Maps (manifest share_target)
   const sp = new URLSearchParams(location.search);
   const shared = ['title', 'text', 'url'].map((k) => sp.get(k)).filter(Boolean).join('\n');
+  let ask = null;
+  try { ask = JSON.parse(localStorage.getItem(ASK_KEY)); } catch { /* bad JSON */ }
   if (shared) {
     history.replaceState(null, '', location.pathname);
     pinFromShared(shared);
+  } else if (ask && Date.now() - ask.t < 20 * 60e3) { // the phone closed us while we were copying from Google Maps
+    askPlaceName(ask.lat, ask.lng, ask.acc, { name: ask.name, back: true });
   } else map.once('load', () => requestAnimationFrame(spin));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   await refreshVisited();

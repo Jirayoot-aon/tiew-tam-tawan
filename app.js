@@ -323,7 +323,35 @@ async function nearNames(lat, lng) {
   }
   return out.sort((a, b) => a.d - b.d).slice(0, 12);
 }
-function askPlaceName(lat, lng, acc) {
+/* Text shared or copied from Google Maps: "Shop name\naddress\nhttps://maps.app.goo.gl/…" or a long link.
+   Long links carry the position; short links can't be opened from here, so only the name is used. */
+function parseShared(...parts) {
+  const all = parts.filter(Boolean).join('\n');
+  const urls = all.match(/https?:\/\/\S+/g) || [];
+  let co = null;
+  for (const u of urls) if ((co = parseCoords(u))) break;
+  if (!co) co = parseCoords((all.match(/-?\d{1,2}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}/) || [''])[0]);
+  const lines = all.replace(/https?:\/\/\S+/g, '').split('\n').map((s) => s.trim().replace(/^["“]|["”]$/g, '')).filter(Boolean)
+    .filter((s) => !/^-?\d{1,2}\.\d+\s*,/.test(s));
+  const name = (co && co.name) || lines[0] || '';
+  return { name: name.slice(0, 80), lat: co?.lat, lng: co?.lng, hasLink: urls.length > 0 };
+}
+async function pinFromShared(text) {
+  const s = parseShared(text);
+  if (s.lat != null) return askPlaceName(s.lat, s.lng, null, { name: s.name });
+  if (!s.name) return toast('ไม่เจอชื่อหรือตำแหน่งในข้อความที่แชร์มา', 3500);
+  toast('<span class="spin">📡</span> กำลังหาตำแหน่ง...', 0);
+  try {
+    const p = await getPosition();
+    toast('', 1);
+    askPlaceName(p.lat, p.lng, p.acc, { name: s.name, note: '📌 ปักตรงที่เราอยู่ตอนนี้ — ถ้าไม่ได้อยู่ที่ร้าน กด ✕ แล้วค้นชื่อร้านด้านบนแทน' });
+  } catch {
+    $('#q').value = s.name;
+    $('#searchForm').requestSubmit();
+    toast('หาตำแหน่งไม่ได้ เลยค้นชื่อร้านให้แทน', 3500);
+  }
+}
+function askPlaceName(lat, lng, acc, opts = {}) {
   closeSheet();
   searchMarker?.remove();
   const mk = document.createElement('div');
@@ -335,9 +363,15 @@ function askPlaceName(lat, lng, acc) {
       <div class="sub">${acc ? `GPS แม่น ±${Math.round(acc)} ม. · ` : ''}<span id="askWhere">กำลังดูว่าแถวไหน...</span></div></div>
       <button class="icon" data-ask="cancel" aria-label="ยกเลิก">✕</button></div>
     <h3>✏️ ที่นี่ชื่ออะไร</h3>
-    <input id="askName" class="ask-name" placeholder="พิมพ์เอง เช่น ส้มตำป้าแดง, จุดแวะริมทาง" enterkeyhint="done">
+    ${opts.note ? `<p class="card hint ask-note">${esc(opts.note)}</p>` : ''}
+    <input id="askName" class="ask-name" value="${esc(opts.name || '')}" placeholder="พิมพ์เอง เช่น ส้มตำป้าแดง, จุดแวะริมทาง" enterkeyhint="done">
     <div class="row ask-quick">${QUICK_NAMES.map(([ic, t]) => `<button class="chip" data-quick="${t}">${ic} ${t}</button>`).join('')}</div>
     <button class="primary ask-go" data-ask="go">📍 ปักหมุด</button>
+    <div class="ask-g">
+      <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}">🗺️ ดูชื่อร้านใน Google Maps</a>
+      <button class="chip" data-ask="paste">📋 วางจาก Google Maps</button>
+    </div>
+    <p class="note">ใน Google Maps แตะร้าน → <b>แชร์</b> → ${/Android/i.test(navigator.userAgent) ? 'เลือกแอป “เที่ยวไปตามตะวัน” ได้เลย หรือ' : ''} <b>คัดลอก</b> แล้วกลับมากด 📋 วาง</p>
     <h3>🏪 หรือแตะเลือกที่ใกล้ๆ <small>(ในระยะ 300 ม.)</small></h3>
     <div id="askNear"><p class="muted"><span class="spin">🔎</span> กำลังหาชื่อสถานที่แถวนี้...</p></div>
     <p class="note">ไม่เจอชื่อร้าน? เป็นเรื่องปกติของแผนที่ฟรี พิมพ์ชื่อเองได้เลย แก้ชื่อทีหลังได้ตลอดในหน้าหมุด</p>`;
@@ -352,9 +386,32 @@ function askPlaceName(lat, lng, acc) {
     if (q) { nameEl.value = road ? `${q.dataset.quick} แถว${road}` : q.dataset.quick; nameEl.focus(); nameEl.setSelectionRange(0, q.dataset.quick.length); }
     else if (n) { const p = list[+n.dataset.near]; done(p.lat, p.lng, p.name); }
     else if (a?.dataset.ask === 'go') done(lat, lng, nameEl.value.trim());
+    else if (a?.dataset.ask === 'paste') pasteShared();
     else if (a?.dataset.ask === 'cancel') { searchMarker?.remove(); searchMarker = null; body.onclick = null; closeSheet(); }
   };
   nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(lat, lng, nameEl.value.trim()); });
+  // pasting a whole Google Maps share into the box works too
+  nameEl.addEventListener('paste', (e) => {
+    const t = e.clipboardData?.getData('text') || '';
+    if (!/https?:\/\/|\n/.test(t)) return;
+    e.preventDefault();
+    useShared(t);
+  });
+  async function pasteShared() {
+    let t = '';
+    try { t = await navigator.clipboard.readText(); } catch { /* blocked: fall back to long-press paste */ }
+    if (!t.trim()) { nameEl.focus(); return toast('กดค้างในช่องชื่อ แล้วเลือก “วาง” ได้เลย', 3500); }
+    useShared(t);
+  }
+  function useShared(t) {
+    const s = parseShared(t);
+    if (s.lat != null && distM(lat, lng, s.lat, s.lng) > 15) { // the link has the shop's real position: move the 📌 there
+      body.onclick = null;
+      return askPlaceName(s.lat, s.lng, null, { name: s.name, note: `📌 ย้ายหมุดไปตามตำแหน่งในลิงก์ (ห่างจากเดิม ${Math.round(distM(lat, lng, s.lat, s.lng))} ม.)` });
+    }
+    if (s.name) { nameEl.value = s.name; toast('ใส่ชื่อจาก Google Maps แล้ว ✨'); }
+    else toast('ไม่เจอชื่อในข้อความที่วาง ลองคัดลอกใหม่อีกครั้ง', 3500);
+  }
   reverseGeocode(lat, lng).then((r) => {
     road = r.road || '';
     const w = $('#askWhere');
@@ -574,6 +631,11 @@ function renderResults(pins, places, state, q = '') {
 
 $('#q').addEventListener('input', async (e) => {
   const seq = ++searchSeq;
+  // "Shop name https://maps.app.goo.gl/…" pasted from a Google Maps share: the short link can't be read, search the name
+  if (/https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\/\S*/i.test(e.target.value)) {
+    const rest = e.target.value.replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (rest) e.target.value = rest;
+  }
   const q = e.target.value;
   clearTimeout(typeTimer);
   if (!q.trim()) { results.classList.add('hidden'); return; }
@@ -1754,7 +1816,13 @@ map.on('click', 'visited-fill', (e) => {
   for (const p of pins) await addPinMarker(p);
   updateCount();
   if (pins[0]) map.jumpTo({ center: [pins[0].lng, pins[0].lat] });
-  map.once('load', () => requestAnimationFrame(spin));
+  // opened by "Share → เที่ยวไปตามตะวัน" from Google Maps (manifest share_target)
+  const sp = new URLSearchParams(location.search);
+  const shared = ['title', 'text', 'url'].map((k) => sp.get(k)).filter(Boolean).join('\n');
+  if (shared) {
+    history.replaceState(null, '', location.pathname);
+    pinFromShared(shared);
+  } else map.once('load', () => requestAnimationFrame(spin));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   await refreshVisited();
   // colour older pins too (one boundary lookup per second in the background)

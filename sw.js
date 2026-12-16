@@ -1,5 +1,5 @@
 // Network first, cache as a fallback so the app still opens with no signal.
-const CACHE = 'trip-v12';
+const CACHE = 'trip-v13';
 const SHELL = ['./', './index.html', './app.js', './style.css', './game.js', './game.css', './ghosts-art.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -18,7 +18,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((r) => {
-        if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
+        if (r.ok && !(u.origin === location.origin && u.search)) { // shared links arrive as ./?text=… — don't keep each one const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
         return r;
       })
       .catch(() => caches.match(e.request, { ignoreSearch: u.origin === location.origin }))

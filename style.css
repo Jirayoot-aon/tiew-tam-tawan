@@ -201,6 +201,12 @@ textarea {
 .card.hint .chip { margin-top: 8px; }
 .muted { color: var(--muted); font-size: 14px; }
 .big { font-size: 18px; font-weight: 700; color: var(--ink); }
+.head .ttl .big { font-size: 22px; }
+.head input.ask-name, input.ask-name { width: 100%; font-size: 17px; font-weight: 600; padding: 10px 12px; border: 3px solid var(--ink); border-radius: 14px; background: #fff; }
+.ask-quick { margin: 8px 0 10px; }
+.ask-quick .chip { font-size: 13.5px; padding: 5px 10px; }
+.ask-go { width: 100%; font-size: 18px; padding: 12px; }
+#askNear .res { width: 100%; }
 .conv { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .conv input { width: 100px; padding: 6px 8px; border: 2px solid var(--ink); border-radius: 10px; font-size: 14px; }
 

@@ -260,9 +260,9 @@ function getPosition() {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('no-geo'));
     navigator.geolocation.getCurrentPosition(
-      (p) => res({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      (p) => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
       rej,
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 }
     );
   });
 }
@@ -276,6 +276,7 @@ async function reverseGeocode(lat, lng) {
   return {
     name: n['name:th'] || n['name:en'] || (readable(j.name) ? j.name : area) || j.name || a.tourism || a.amenity || a.attraction || a.road || a.neighbourhood || a.suburb || a.city || a.town || a.village || (j.display_name || '').split(',')[0] || 'สถานที่ใหม่',
     area: a.city || a.town || a.village || a.county || a.state || '',
+    road: [a.road, a.neighbourhood, a.quarter, a.suburb, a.city_district].find(readable) || '',
     country: a.country || '',
     cc: (a.country_code || '').toUpperCase(),
   };
@@ -305,6 +306,69 @@ async function createPin(lat, lng, knownName, opts = {}) {
   map.flyTo({ center: [lng, lat], zoom: 15, speed: 1.4 });
   openPin(pin.id);
   return pin;
+}
+
+/* "Where is this?" — free map data often has no shop name on the exact spot, so before pinning,
+   let the user type a name, tap a quick label, or pick a named place within ~300 m. */
+const QUICK_NAMES = [['🍜', 'ร้านอาหาร'], ['☕', 'คาเฟ่'], ['🛏️', 'ที่พัก'], ['📸', 'จุดถ่ายรูป'], ['🌄', 'จุดชมวิว'],
+  ['🛍️', 'ร้านค้า'], ['🧺', 'ตลาด'], ['⛽', 'จุดแวะพัก'], ['🏠', 'บ้านเพื่อน']];
+async function nearNames(lat, lng) {
+  const j = await fetchJSON(`https://photon.komoot.io/reverse?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}&limit=25&radius=0.3&lang=default`, undefined, 8000);
+  const seen = new Set(), out = [];
+  for (const f of j.features || []) {
+    const p = f.properties, [x, y] = f.geometry.coordinates, nm = (p.name || '').trim();
+    if (!nm || ['highway', 'place', 'boundary', 'landuse', 'railway'].includes(p.osm_key) || seen.has(nm)) continue;
+    seen.add(nm);
+    out.push({ name: nm, lat: y, lng: x, icon: RES_IC[p.osm_value] || '📍', kind: KIND_TH[p.osm_value] || '', d: distM(lat, lng, y, x) });
+  }
+  return out.sort((a, b) => a.d - b.d).slice(0, 12);
+}
+function askPlaceName(lat, lng, acc) {
+  closeSheet();
+  searchMarker?.remove();
+  const mk = document.createElement('div');
+  mk.className = 'search-pin'; mk.textContent = '📌';
+  searchMarker = new maplibregl.Marker({ element: mk, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(map);
+  let road = '', list = [];
+  body.innerHTML = `
+    <div class="head"><div class="ttl"><div class="big">📍 ปักหมุดตรงนี้</div>
+      <div class="sub">${acc ? `GPS แม่น ±${Math.round(acc)} ม. · ` : ''}<span id="askWhere">กำลังดูว่าแถวไหน...</span></div></div>
+      <button class="icon" data-ask="cancel" aria-label="ยกเลิก">✕</button></div>
+    <h3>✏️ ที่นี่ชื่ออะไร</h3>
+    <input id="askName" class="ask-name" placeholder="พิมพ์เอง เช่น ส้มตำป้าแดง, จุดแวะริมทาง" enterkeyhint="done">
+    <div class="row ask-quick">${QUICK_NAMES.map(([ic, t]) => `<button class="chip" data-quick="${t}">${ic} ${t}</button>`).join('')}</div>
+    <button class="primary ask-go" data-ask="go">📍 ปักหมุด</button>
+    <h3>🏪 หรือแตะเลือกที่ใกล้ๆ <small>(ในระยะ 300 ม.)</small></h3>
+    <div id="askNear"><p class="muted"><span class="spin">🔎</span> กำลังหาชื่อสถานที่แถวนี้...</p></div>
+    <p class="note">ไม่เจอชื่อร้าน? เป็นเรื่องปกติของแผนที่ฟรี พิมพ์ชื่อเองได้เลย แก้ชื่อทีหลังได้ตลอดในหน้าหมุด</p>`;
+  showSheet();
+  sheet.classList.add('half');
+  // after showSheet (it resets the padding, which would cancel a running flight); keep the 📌 above the sheet
+  map.flyTo({ center: [lng, lat], zoom: 17, speed: 1.6, offset: [0, -innerHeight * 0.25] });
+  const nameEl = $('#askName');
+  const done = (la, ln, name) => { body.onclick = null; searchMarker?.remove(); searchMarker = null; closeSheet(); createPin(la, ln, name || null); };
+  body.onclick = (e) => {
+    const q = e.target.closest('[data-quick]'), a = e.target.closest('[data-ask]'), n = e.target.closest('[data-near]');
+    if (q) { nameEl.value = road ? `${q.dataset.quick} แถว${road}` : q.dataset.quick; nameEl.focus(); nameEl.setSelectionRange(0, q.dataset.quick.length); }
+    else if (n) { const p = list[+n.dataset.near]; done(p.lat, p.lng, p.name); }
+    else if (a?.dataset.ask === 'go') done(lat, lng, nameEl.value.trim());
+    else if (a?.dataset.ask === 'cancel') { searchMarker?.remove(); searchMarker = null; body.onclick = null; closeSheet(); }
+  };
+  nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(lat, lng, nameEl.value.trim()); });
+  reverseGeocode(lat, lng).then((r) => {
+    road = r.road || '';
+    const w = $('#askWhere');
+    if (w) w.textContent = [r.road, r.area].filter(Boolean).join(', ') || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    if (document.body.contains(nameEl)) nameEl.placeholder = `พิมพ์เอง หรือเว้นว่างจะใช้ “${r.name}”`;
+  }).catch(() => { const w = $('#askWhere'); if (w) w.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`; });
+  nearNames(lat, lng).then((l) => {
+    list = l;
+    const box = $('#askNear');
+    if (!box) return;
+    box.innerHTML = l.length ? l.map((p, i) => `<button class="res" data-near="${i}"><span class="res-ic">${p.icon}</span>
+      <span><div class="res-nm">${esc(p.name)}</div><div class="res-sub">${p.d < 15 ? 'ตรงนี้เลย' : `ห่าง ${Math.round(p.d)} ม.`}${p.kind ? ` · ${esc(p.kind)}` : ''}</div></span></button>`).join('')
+      : '<p class="muted">แถวนี้ไม่มีชื่อในแผนที่ฟรี — พิมพ์ชื่อเองด้านบนได้เลย</p>';
+  }).catch(() => { const box = $('#askNear'); if (box) box.innerHTML = '<p class="muted">โหลดรายชื่อไม่ได้ (เน็ตไม่ดี?) พิมพ์ชื่อเองได้เลย</p>'; });
 }
 
 // photos: [{file, taken}] → resized and stored under the pin
@@ -603,7 +667,8 @@ $('#btnPinHere').addEventListener('click', async () => {
   toast('<span class="spin">📡</span> กำลังหาตำแหน่ง...', 0);
   try {
     const p = await getPosition();
-    await createPin(p.lat, p.lng);
+    toast('', 1);
+    askPlaceName(p.lat, p.lng, p.acc);
   } catch (e) {
     toast(e && e.code === 1
       ? 'ยังไม่ได้อนุญาตตำแหน่ง — เปิดสิทธิ์ Location ให้เบราว์เซอร์ก่อนนะ'
@@ -629,7 +694,8 @@ $('#pickCancel').addEventListener('click', endPick);
 $('#pickOk').addEventListener('click', () => {
   const c = map.getCenter();
   endPick();
-  createPin(c.lat, c.lng);
+  if (pendingPhotos.length) createPin(c.lat, c.lng); // old-photo flow: keep it one tap
+  else askPlaceName(c.lat, c.lng);
 });
 
 /* ---------------- bottom sheet ---------------- */

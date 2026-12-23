@@ -355,6 +355,24 @@ a.chip { text-decoration: none; color: inherit; display: inline-block; }
 .trip .pinrow { box-shadow: none; }
 
 .maplibregl-ctrl-top-right { top: var(--safe-t); }
+#btnLook { font-size: 20px; }
+#btnG b { font: 700 21px Arial, sans-serif; color: #1a73e8; }
+#updBar { position: fixed; z-index: 29; top: calc(10px + var(--safe-t)); left: 50%; transform: translateX(-50%); white-space: nowrap; background: var(--mint); border: var(--line); border-radius: 999px; box-shadow: var(--pop-s); padding: 9px 16px; font-weight: 700; }
+#zoomHint { position: fixed; z-index: 4; left: 50%; bottom: calc(108px + var(--safe-b)); transform: translateX(-50%); white-space: nowrap; background: var(--paper); border: var(--line); border-radius: 999px; box-shadow: var(--pop-s); padding: 6px 14px; font-weight: 700; font-size: 14px; }
+#hello:not(.hidden) ~ #zoomHint, body.planning #zoomHint, body.naving #zoomHint, body.naving .fabs, body.naving #hello, body.planning #news, body.naving #news { display: none; }
+#news { position: fixed; z-index: 7; left: 12px; right: 12px; bottom: calc(24px + var(--safe-b)); max-width: 440px; margin: 0 auto; background: var(--cream); border: var(--line); border-radius: 22px; box-shadow: var(--pop); padding: 14px 16px; }
+#news b { font-size: 18px; }
+#news ul { margin: 8px 0 12px; padding: 0; list-style: none; display: grid; gap: 5px; font-size: 14.5px; line-height: 1.4; }
+#nav { position: fixed; z-index: 6; left: 10px; right: 10px; bottom: calc(14px + var(--safe-b)); max-width: 460px; margin: 0 auto; background: var(--cream); border: var(--line); border-radius: 22px; box-shadow: var(--pop); padding: 12px 14px; }
+.nav-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.nav-h b { min-width: 0; font-size: 16px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-m { display: flex; gap: 6px; margin: 8px 0; }
+.nav-m button { flex: 1; border: 2px solid var(--ink); border-radius: 12px; background: var(--paper); padding: 6px 2px; font-weight: 700; font-size: 14px; }
+.nav-m .on { background: var(--sky); }
+.nav-t { font-size: 25px; font-weight: 700; line-height: 1.2; }
+.nav-t small { font-size: 15px; font-weight: 600; color: var(--muted); }
+.nav-r .note, .nav-r .muted { margin: 3px 0 9px; }
+.nav-me { width: 20px; height: 20px; border-radius: 50%; background: #1a73e8; border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
 .maplibregl-ctrl-group button { width: 42px !important; height: 42px !important; }
 .maplibregl-ctrl-geolocate { background: var(--sky) !important; }
 .maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active { background: var(--sun) !important; }

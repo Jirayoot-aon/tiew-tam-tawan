@@ -279,7 +279,7 @@ function placePopup(r) {
     <div class="pop-meta">${esc([kind, d != null ? `${fmtDist(d)} · ${travelHint(d)}` : ''].filter(Boolean).join(' · '))}${r.addr ? `<br>${esc(r.addr)}` : ''}</div>
     <div class="row">
       <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(local || name)}/@${lat},${lng},18z">⭐ ดาว/รีวิว</a>
-      <a class="chip" target="_blank" rel="noopener" href="${gmapsDir(lat, lng, d != null && d < 2500 ? 'walking' : 'transit')}">🧭 ไปยังไง</a>
+      ${Nav.chip(lat, lng, name)}
       <button class="chip" data-pop-pin>📍 ปัก</button>
       <button class="chip" data-pop-plan>⭐ เก็บเข้าแพลน</button>
       ${r.phone ? `<a class="chip" href="tel:${esc(r.phone.replace(/[^\d+]/g, ''))}">📞 โทร</a>` : ''}
@@ -822,7 +822,7 @@ function showSearchPlace(r) {
       <button class="chip" data-sp-pin style="background:var(--sun)">📍 ปักหมุด${nPend ? ` + ใส่ ${nPend} รูป` : ''}</button>
       <button class="chip" data-sp-plan>⭐ เก็บเข้าแพลน</button>
       <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(r.local || r.name)}/@${r.lat},${r.lng},17z">⭐ ดาว/รีวิว</a>
-      <a class="chip" target="_blank" rel="noopener" href="${gmapsDir(r.lat, r.lng, 'transit')}">🧭 ไปยังไง</a>
+      ${Nav.chip(r.lat, r.lng, r.name)}
     </div>`;
   const mk = document.createElement('div');
   mk.className = 'search-pin';
@@ -1022,6 +1022,7 @@ body.addEventListener('click', async (e) => {
   if (btn.dataset.plan) return Plan.open(btn.dataset.plan);
   const act = btn.dataset.act;
   if (act === 'pasteTrip') Plan.pasteLink();
+  if (act === 'update') Updates.check(true);
   if (act === 'close') closeSheet();
   if (act === 'delete') deletePin();
   if (act === 'addExp') addExpense();
@@ -1463,7 +1464,7 @@ async function selectCat(cat) {
       // stars, reviews, photos and price level live in Google Maps (free version can't pull them in)
       buttons.push(link(gmapsReview(q, pin.area), ['food', 'cafe'].includes(cat) ? '⭐ ดาว/รีวิว/ราคา' : '⭐ ดาว/รีวิว'));
     }
-    buttons.push(link(gmapsDir(p.lat, p.lng, p.dist < 2500 ? 'walking' : 'transit'), '🧭 ไปยังไง'));
+    buttons.push(Nav.chip(p.lat, p.lng, p.name));
     buttons.push(`<button class="chip" data-fly="${esc(p.id)}">📍 แผนที่</button>`);
     return `
     <div class="place" style="--c:${c.color}">
@@ -1722,6 +1723,7 @@ async function deleteTrip(id) {
 }
 
 function clearRoute() {
+  Nav.close();
   for (const l of ['route', 'route-casing']) if (map.getLayer(l)) map.removeLayer(l);
   if (map.getSource('route')) map.removeSource('route');
   $('#routeChip').classList.add('hidden');
@@ -1824,7 +1826,8 @@ async function openList() {
     <p class="muted" style="margin-top:0">รูปและหมุดเก็บอยู่ในเครื่องนี้เท่านั้น สำรองเก็บไว้บ้างนะ (เช่นอัปไฟล์ขึ้น Google Drive)</p>
     <div class="row"><button class="chip" data-act="export">⬇️ สำรองข้อมูลเป็นไฟล์</button>
     <button class="chip" data-act="import">⬆️ กู้คืนจากไฟล์</button></div>
-    <input type="file" id="importFile" accept=".json,application/json" hidden>`;
+    <input type="file" id="importFile" accept=".json,application/json" hidden>
+    <p class="note">แอปเวอร์ชัน ${APP_VER} <button class="chip" data-act="update">🔄 เช็กอัปเดต</button></p>`;
   showSheet();
 }
 
@@ -1973,7 +1976,7 @@ map.on('click', 'visited-fill', (e) => {
   } else if (ask && Date.now() - ask.t < 20 * 60e3) { // the phone closed us while we were copying from Google Maps
     askPlaceName(ask.lat, ask.lng, ask.acc, { name: ask.name, back: true });
   } else map.once('load', () => requestAnimationFrame(spin));
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   await refreshVisited();
   // colour older pins too (one boundary lookup per second in the background)
   for (const p of pins) {

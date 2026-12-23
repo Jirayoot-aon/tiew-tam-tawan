@@ -1,9 +1,9 @@
 // Network first, cache as a fallback so the app still opens with no signal.
-const CACHE = 'trip-v16';
-const SHELL = ['./', './index.html', './app.js', './style.css', './game.js', './game.css', './ghosts-art.js', './plan.js', './shops.js', './shops-worker.js', './plan.css', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+const CACHE = 'trip-v17';
+const SHELL = ['./', './index.html', './app.js', './style.css', './game.js', './game.css', './ghosts-art.js', './plan.js', './nav.js', './shops.js', './shops-worker.js', './plan.css', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
@@ -16,7 +16,8 @@ self.addEventListener('fetch', (e) => {
   const cacheable = u.origin === location.origin || u.hostname === 'unpkg.com' || u.hostname === 'tiles.openfreemap.org';
   if (!cacheable) return;
   e.respondWith(
-    fetch(e.request)
+    // own files: always ask the site if there is a newer one (GitHub lets browsers keep them for 10 minutes)
+    (u.origin === location.origin ? fetch(e.request, { cache: 'no-cache' }) : fetch(e.request))
       .then((r) => {
         // shared links arrive as ./?text=... so same-origin URLs with a query are not kept
         if (r.ok && !(u.origin === location.origin && u.search)) {

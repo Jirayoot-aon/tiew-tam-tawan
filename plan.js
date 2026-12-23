@@ -1,0 +1,828 @@
+/* แพลนทริป — trip planner on top of the trips in app.js: overview + bookings, saved places, day plan on the map,
+   budget, checklists, and sharing a plan as a link (the whole plan travels inside the link, there is no server).
+   Everything lives in trip.plan inside the existing "trips" store, so backups already include it. */
+'use strict';
+const Plan = (() => {
+  /* ---------------- data ---------------- */
+  // code | Thai name | lat | lng | time zone
+  const AIR = Object.fromEntries(`BKK|สุวรรณภูมิ|13.690|100.750|Asia/Bangkok
+DMK|ดอนเมือง|13.913|100.607|Asia/Bangkok
+CNX|เชียงใหม่|18.767|98.963|Asia/Bangkok
+CEI|เชียงราย|19.952|99.883|Asia/Bangkok
+HKT|ภูเก็ต|8.113|98.317|Asia/Bangkok
+KBV|กระบี่|8.099|98.986|Asia/Bangkok
+HDY|หาดใหญ่|6.933|100.393|Asia/Bangkok
+USM|สมุย|9.548|100.062|Asia/Bangkok
+URT|สุราษฎร์ธานี|9.133|99.136|Asia/Bangkok
+NST|นครศรีธรรมราช|8.540|99.945|Asia/Bangkok
+UTH|อุดรธานี|17.386|102.788|Asia/Bangkok
+KKC|ขอนแก่น|16.467|102.784|Asia/Bangkok
+UBP|อุบลราชธานี|15.251|104.870|Asia/Bangkok
+PHS|พิษณุโลก|16.783|100.279|Asia/Bangkok
+UTP|อู่ตะเภา|12.680|101.005|Asia/Bangkok
+NRT|โตเกียว นาริตะ|35.772|140.393|Asia/Tokyo
+HND|โตเกียว ฮาเนดะ|35.549|139.780|Asia/Tokyo
+KIX|โอซาก้า คันไซ|34.434|135.244|Asia/Tokyo
+ITM|โอซาก้า อิตามิ|34.785|135.438|Asia/Tokyo
+NGO|นาโกย่า|34.858|136.805|Asia/Tokyo
+FUK|ฟุกุโอกะ|33.586|130.451|Asia/Tokyo
+CTS|ซัปโปโร|42.775|141.692|Asia/Tokyo
+OKA|โอกินาว่า|26.196|127.646|Asia/Tokyo
+HIJ|ฮิโรชิมา|34.436|132.919|Asia/Tokyo
+KMJ|คุมาโมโตะ|32.837|130.855|Asia/Tokyo
+KOJ|คาโกชิมะ|31.803|130.719|Asia/Tokyo
+OIT|โออิตะ|33.479|131.737|Asia/Tokyo
+SDJ|เซนได|38.140|140.917|Asia/Tokyo
+TAK|ทากามัตสึ|34.214|134.016|Asia/Tokyo
+ICN|โซล อินชอน|37.460|126.441|Asia/Seoul
+GMP|โซล กิมโป|37.558|126.791|Asia/Seoul
+PUS|ปูซาน|35.180|128.938|Asia/Seoul
+CJU|เชจู|33.511|126.493|Asia/Seoul
+TAE|แทกู|35.894|128.659|Asia/Seoul
+TPE|ไทเป เถาหยวน|25.078|121.233|Asia/Taipei
+TSA|ไทเป ซงซาน|25.069|121.552|Asia/Taipei
+KHH|เกาสง|22.577|120.350|Asia/Taipei
+RMQ|ไถจง|24.264|120.621|Asia/Taipei
+HKG|ฮ่องกง|22.308|113.915|Asia/Hong_Kong
+MFM|มาเก๊า|22.150|113.592|Asia/Macau
+PVG|เซี่ยงไฮ้ ผู่ตง|31.143|121.805|Asia/Shanghai
+SHA|เซี่ยงไฮ้ หงเฉียว|31.198|121.336|Asia/Shanghai
+PEK|ปักกิ่ง|40.080|116.585|Asia/Shanghai
+PKX|ปักกิ่ง ต้าซิง|39.509|116.411|Asia/Shanghai
+CAN|กว่างโจว|23.392|113.299|Asia/Shanghai
+SZX|เซินเจิ้น|22.639|113.811|Asia/Shanghai
+CTU|เฉิงตู ซวงหลิว|30.578|103.947|Asia/Shanghai
+TFU|เฉิงตู เทียนฝู่|30.319|104.445|Asia/Shanghai
+KMG|คุนหมิง|25.102|102.929|Asia/Shanghai
+XIY|ซีอาน|34.447|108.752|Asia/Shanghai
+CKG|ฉงชิ่ง|29.719|106.642|Asia/Shanghai
+HGH|หางโจว|30.229|120.434|Asia/Shanghai
+CSX|ฉางซา|28.189|113.220|Asia/Shanghai
+SIN|สิงคโปร์|1.364|103.991|Asia/Singapore
+KUL|กัวลาลัมเปอร์|2.746|101.710|Asia/Kuala_Lumpur
+PEN|ปีนัง|5.297|100.277|Asia/Kuala_Lumpur
+LGK|ลังกาวี|6.330|99.729|Asia/Kuala_Lumpur
+DPS|บาหลี|-8.748|115.167|Asia/Makassar
+CGK|จาการ์ตา|-6.126|106.656|Asia/Jakarta
+SGN|โฮจิมินห์|10.819|106.652|Asia/Ho_Chi_Minh
+HAN|ฮานอย|21.221|105.807|Asia/Ho_Chi_Minh
+DAD|ดานัง|16.044|108.199|Asia/Ho_Chi_Minh
+PQC|ฟู้โกว๊ก|10.170|103.993|Asia/Ho_Chi_Minh
+CXR|ญาจาง|11.998|109.219|Asia/Ho_Chi_Minh
+DLI|ดาลัด|11.750|108.367|Asia/Ho_Chi_Minh
+VTE|เวียงจันทน์|17.988|102.563|Asia/Vientiane
+LPQ|หลวงพระบาง|19.897|102.161|Asia/Vientiane
+SAI|เสียมราฐ|13.370|104.223|Asia/Phnom_Penh
+RGN|ย่างกุ้ง|16.907|96.133|Asia/Yangon
+MNL|มะนิลา|14.509|121.020|Asia/Manila
+CEB|เซบู|10.308|123.979|Asia/Manila
+DEL|เดลี|28.566|77.103|Asia/Kolkata
+BOM|มุมไบ|19.089|72.868|Asia/Kolkata
+KTM|กาฐมาณฑุ|27.697|85.359|Asia/Kathmandu
+CMB|โคลัมโบ|7.181|79.884|Asia/Colombo
+MLE|มัลดีฟส์|4.192|73.529|Indian/Maldives
+PBH|พาโร ภูฏาน|27.403|89.425|Asia/Thimphu
+DXB|ดูไบ|25.253|55.364|Asia/Dubai
+AUH|อาบูดาบี|24.433|54.651|Asia/Dubai
+DOH|โดฮา|25.273|51.608|Asia/Qatar
+IST|อิสตันบูล|41.262|28.728|Europe/Istanbul
+TBS|ทบิลิซี|41.669|44.955|Asia/Tbilisi
+CAI|ไคโร|30.122|31.406|Africa/Cairo
+LHR|ลอนดอน|51.470|-0.454|Europe/London
+CDG|ปารีส|49.010|2.548|Europe/Paris
+FRA|แฟรงก์เฟิร์ต|50.033|8.570|Europe/Berlin
+MUC|มิวนิก|48.354|11.786|Europe/Berlin
+ZRH|ซูริก|47.458|8.548|Europe/Zurich
+GVA|เจนีวา|46.238|6.109|Europe/Zurich
+VIE|เวียนนา|48.110|16.570|Europe/Vienna
+AMS|อัมสเตอร์ดัม|52.309|4.764|Europe/Amsterdam
+FCO|โรม|41.800|12.239|Europe/Rome
+MXP|มิลาน|45.630|8.723|Europe/Rome
+BCN|บาร์เซโลนา|41.297|2.083|Europe/Madrid
+MAD|มาดริด|40.472|-3.561|Europe/Madrid
+PRG|ปราก|50.101|14.260|Europe/Prague
+CPH|โคเปนเฮเกน|55.618|12.656|Europe/Copenhagen
+ARN|สตอกโฮล์ม|59.650|17.924|Europe/Stockholm
+OSL|ออสโล|60.194|11.100|Europe/Oslo
+HEL|เฮลซิงกิ|60.317|24.963|Europe/Helsinki
+KEF|ไอซ์แลนด์|63.985|-22.606|Atlantic/Reykjavik
+SYD|ซิดนีย์|-33.946|151.177|Australia/Sydney
+MEL|เมลเบิร์น|-37.669|144.841|Australia/Melbourne
+BNE|บริสเบน|-27.384|153.117|Australia/Brisbane
+PER|เพิร์ท|-31.940|115.967|Australia/Perth
+AKL|โอ๊คแลนด์|-37.008|174.785|Pacific/Auckland
+LAX|ลอสแอนเจลิส|33.942|-118.408|America/Los_Angeles
+SFO|ซานฟรานซิสโก|37.619|-122.375|America/Los_Angeles
+JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l) => {
+    const [c, name, lat, lng, tz] = l.split('|');
+    return [c, { name, lat: +lat, lng: +lng, tz }];
+  }));
+
+  const BOOK = {
+    flight: { ic: '✈️', label: 'เที่ยวบิน', cat: 'transport', c: '#8fd3ff' },
+    stay: { ic: '🛏️', label: 'ที่พัก', cat: 'stay', c: '#c9b6ff' },
+    car: { ic: '🚗', label: 'รถเช่า', cat: 'transport', c: '#ffb9a3' },
+    train: { ic: '🚆', label: 'รถไฟ/รถบัส', cat: 'transport', c: '#7be0b5' },
+  };
+  const CHECKS = {
+    before: { ic: '✏️', label: 'ก่อนออกเดินทาง', hint: 'พาสปอร์ต วีซ่า แลกเงิน... จดสิ่งที่ต้องทำให้เสร็จก่อนไป',
+      pre: ['พาสปอร์ตเหลืออายุเกิน 6 เดือน', 'เช็กว่าต้องใช้วีซ่าไหม', 'แลกเงิน / เปิดใช้บัตรต่างประเทศ', 'ซื้อประกันเดินทาง', 'ซื้อ eSIM / ซิมเน็ต', 'เช็กอินออนไลน์'] },
+    pack: { ic: '🎒', label: 'ของที่ต้องเตรียม', hint: 'ของที่ห้ามลืมใส่กระเป๋า',
+      pre: ['พาสปอร์ต', 'ที่ชาร์จ + หัวแปลงปลั๊ก', 'พาวเวอร์แบงก์ (ถือขึ้นเครื่อง)', 'ยาประจำตัว', 'เสื้อผ้าตามอากาศ', 'ร่มพับ'] },
+    want: { ic: '🌟', label: 'สิ่งที่อยากทำ', hint: 'อยากกิน อยากดู อยากลอง ใส่ไว้ก่อนเลย',
+      pre: ['ลองอาหารท้องถิ่น', 'ถ่ายรูปพระอาทิตย์ตก', 'ซื้อของฝาก', 'จับภูตประจำเมือง 🎮'] },
+  };
+  const TABS = { over: ['🧳', 'ภาพรวม'], places: ['⭐', 'ที่เก็บไว้'], days: ['🗓️', 'รายวัน'], money: ['💰', 'งบ'], checks: ['✅', 'เช็คลิสต์'] };
+  const DAY_C = ['#ff6b6b', '#ff9f1c', '#2bb673', '#3aa0ff', '#8a6bff', '#ff5fa2', '#00a6a6', '#b5651d'];
+  const dayColor = (d) => (d ? DAY_C[(d - 1) % DAY_C.length] : '#ffd84d');
+  const MAX_DAYS = 60;
+
+  const emptyPlan = () => ({ start: '', end: '', people: 1, budget: 0, about: '', places: [], books: [], costs: [], checks: { before: [], pack: [], want: [] } });
+  const norm = (p) => { const e = emptyPlan(); return { ...e, ...p, checks: { ...e.checks, ...(p?.checks || {}) } }; };
+
+  /* ---------------- dates ---------------- */
+  const DAY_MS = 864e5;
+  const toUTC = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ''); return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) : NaN; };
+  const isoOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const addDays = (s, n) => isoOf(toUTC(s) + n * DAY_MS);
+  const today = () => { const d = new Date(); return isoOf(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); };
+  const localDay = (ms) => { const d = new Date(ms); return isoOf(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); };
+  const fmt = (s, o = { day: 'numeric', month: 'short' }) => (toUTC(s) ? new Date(toUTC(s)).toLocaleDateString('th-TH', { ...o, timeZone: 'UTC' }) : '');
+  const fmtW = (s) => fmt(s, { weekday: 'short', day: 'numeric', month: 'short' });
+  const diff = (a, b) => Math.round((toUTC(b) - toUTC(a)) / DAY_MS);
+  const nDays = (p) => (p.start && p.end ? Math.min(MAX_DAYS, Math.max(1, diff(p.start, p.end) + 1)) : 0);
+  const dayOf = (p, date) => { const d = date && p.start ? diff(p.start, date) + 1 : 0; return d >= 1 && d <= nDays(p) ? d : 0; };
+  // local clock time at an airport → UTC, so flight lengths are right across time zones
+  function zoned(date, time, tz) {
+    const wall = toUTC(date) + (+time.slice(0, 2) * 60 + +time.slice(3, 5)) * 60e3;
+    const off = (utc) => {
+      const q = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+        .formatToParts(utc).map((x) => [x.type, +x.value]));
+      return Date.UTC(q.year, q.month - 1, q.day, q.hour, q.minute) - utc;
+    };
+    return wall - off(wall - off(wall));
+  }
+  function flightLen(b) {
+    const a = AIR[b.from], z = AIR[b.to];
+    if (!a || !z || !b.date || !b.dep || !b.arr) return null;
+    const min = Math.round((zoned(b.date2 || b.date, b.arr, z.tz) - zoned(b.date, b.dep, a.tz)) / 60e3);
+    return min > 0 && min < 30 * 60 ? min : null;
+  }
+  const fmtMin = (m) => `${m >= 60 ? `${Math.floor(m / 60)} ชม. ` : ''}${m % 60 ? `${m % 60} นาที` : ''}`.trim();
+
+  /* ---------------- state ---------------- */
+  let P = null; // { trip, plan, ro, tab, day, exp, pins, pcat, by }
+  const root = document.createElement('div');
+  root.id = 'plan';
+  root.className = 'hidden';
+  root.innerHTML = '<div class="pl-top"></div><div class="pl-panel"><div class="pl-grab" data-p="grab"></div><div class="pl-body"></div></div><nav class="pl-nav"></nav><div class="pl-modal hidden"></div>';
+  document.body.appendChild(root);
+  const el = (s) => root.querySelector(s);
+  const panel = el('.pl-panel'), box = el('.pl-body'), modalEl = el('.pl-modal');
+
+  async function save() { if (P && !P.ro) await dbPut('trips', P.trip); }
+  async function loadSpent() {
+    P.pins = []; P.exp = [];
+    if (P.ro) return;
+    P.pins = (await dbAll('pins')).filter((p) => p.tripId === P.trip.id);
+    const ids = new Set(P.pins.map((p) => p.id));
+    P.exp = (await dbAll('expenses')).filter((x) => ids.has(x.pinId));
+    // prices typed with no internet get their baht value later
+    let changed = false;
+    for (const x of [...P.plan.costs, ...P.plan.books]) {
+      if (x.amount > 0 && x.thb == null && (x.thb = await toBaht(x.amount, x.currency)) != null) changed = true;
+    }
+    if (changed) await save();
+  }
+  async function open(id, tab = 'over') {
+    const trip = await dbGet('trips', id);
+    if (!trip) return toast('ไม่เจอทริปนี้แล้ว');
+    trip.plan = norm(trip.plan);
+    await start(trip, false, tab);
+  }
+  async function start(trip, ro, tab) {
+    stopSpin();
+    closeSheet();
+    clearRoute();
+    searchMarker?.remove(); searchMarker = null; // and its popup
+    P = { trip, plan: trip.plan, ro, tab, day: Math.max(1, dayOf(trip.plan, today())), by: 'cat', bcat: '', exp: [], pins: [] };
+    await loadSpent();
+    document.body.classList.add('planning');
+    root.classList.toggle('ro', ro);
+    root.classList.remove('hidden');
+    render(true);
+  }
+  function hide() {
+    clearMap();
+    closeModal();
+    root.classList.add('hidden');
+    document.body.classList.remove('planning');
+    P = null;
+  }
+  function close() {
+    const ro = P?.ro;
+    hide();
+    if (location.hash.startsWith('#trip=')) history.replaceState(null, '', location.pathname);
+    if (ro) updateCount(); else openList();
+  }
+
+  /* ---------------- rendering ---------------- */
+  const btn = (act, label, cls = 'chip', extra = '') => `<button class="${cls}" data-p="${act}" ${extra}>${label}</button>`;
+  const cardHead = (ic, title, right = '') => `<div class="pl-h"><span class="pl-hic">${ic}</span><b>${title}</b><span class="pl-hr">${right}</span></div>`;
+  function render(top = false) {
+    if (!P) return;
+    const { plan: p, trip, ro } = P, n = nDays(p);
+    P.day = Math.min(Math.max(1, P.day), Math.max(1, n));
+    el('.pl-top').innerHTML = `<button class="icon" data-p="close" aria-label="กลับ">‹</button>
+      <div class="pl-ttl"><b>${esc(trip.name)}</b><small>${n ? `${fmt(p.start)} – ${fmt(p.end)} · ${n} วัน` : 'ยังไม่ได้ใส่วันเดินทาง'}</small></div>
+      ${ro ? '<span class="pl-ro">👀 ดูอย่างเดียว</span>' : btn('share', '📤', 'icon', 'aria-label="แชร์ทริป"') + btn('edit', '✏️', 'icon', 'aria-label="แก้ข้อมูลทริป"')}`;
+    el('.pl-nav').innerHTML = Object.entries(TABS).map(([k, [ic, l]]) =>
+      `<button data-p="tab" data-tab="${k}" class="${k === P.tab ? 'on' : ''}" ${k === P.tab ? 'aria-current="page"' : ''}><span>${ic}</span>${l}</button>`).join('');
+    const onMap = P.tab === 'places' || P.tab === 'days';
+    panel.classList.toggle('on-map', onMap);
+    if (!onMap) panel.classList.remove('tall');
+    const y = box.scrollTop;
+    box.innerHTML = (ro ? `<div class="pl-copy"><b>📥 เพื่อนแชร์ทริปนี้มาให้</b>${btn('copy', '➕ คัดลอกไปที่ทริปของฉัน', 'primary')}</div>` : '')
+      + { over: vOver, places: vPlaces, days: vDays, money: vMoney, checks: vChecks }[P.tab]()
+      + (onMap ? '<p class="note">แผนที่ © OpenStreetMap · OpenFreeMap · ระยะทางและเวลาเป็นค่าประมาณ</p>' : '');
+    box.scrollTop = top ? 0 : y;
+    if (onMap) drawMap(); else clearMap();
+  }
+
+  /* ---- overview ---- */
+  function mainCC(p) {
+    const n = {};
+    for (const x of p.places) if (x.cc) n[x.cc] = (n[x.cc] || 0) + 1;
+    const best = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+    if (best) return best[0];
+    const f = p.books.find((b) => b.type === 'flight' && AIR[b.to]);
+    return { 'Asia/Tokyo': 'JP', 'Asia/Bangkok': 'TH', 'Asia/Seoul': 'KR', 'Asia/Taipei': 'TW' }[f && AIR[f.to].tz] || '';
+  }
+  // our own little cartoon landscape, different per country
+  function hero(cc) {
+    const I = '#2b2140', s = `stroke="${I}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"`;
+    const cloud = (x, y, k) => `<g transform="translate(${x} ${y}) scale(${k})"><path d="M0 20a12 12 0 0 1 4-23a17 17 0 0 1 32-3a13 13 0 0 1 8 26z" fill="#fff" ${s}/></g>`;
+    const palm = (x, y, k) => `<g transform="translate(${x} ${y}) scale(${k})"><path d="M0 0c4-24 2-44-4-62l8-2c7 20 8 42 6 64z" fill="#b5793f" ${s}/>${[-150, -110, -60, -20, 25].map((a) => `<path d="M0 0q22-16 44 2q-22-4-44-2z" transform="translate(0 -62) rotate(${a})" fill="#2bb673" ${s}/>`).join('')}</g>`;
+    const scene = {
+      JP: `<path d="M150 165L232 62q14-12 28 0l82 103z" fill="#8a9be8" ${s}/><path d="M209 91l23-29q14-12 28 0l23 29l-13 9l-12-9l-12 10l-12-10l-12 9z" fill="#fff" ${s}/>
+        <g transform="translate(320 104)"><path d="M10 14v56M62 14v56" stroke="${I}" stroke-width="13"/><path d="M10 14v56M62 14v56" stroke="#ff5a4d" stroke-width="7"/><path d="M-8 0q44 10 88 0l-3 13q-41 7-82 0z" fill="#ff5a4d" ${s}/><path d="M2 27h68v9H2z" fill="#ff5a4d" ${s}/></g>`,
+      TH: `<g transform="translate(236 40)"><path d="M26 0l6 34h-12z" fill="#ffd84d" ${s}/><path d="M12 62q14-10 14-30q0 20 14 30z" fill="#ffd84d" ${s}/><path d="M2 92q2-24 24-32q22 8 24 32z" fill="#ffe89a" ${s}/><path d="M-8 92h68v16H-8zM-18 108h88v20h-88z" fill="#fff3c4" ${s}/></g>${palm(352, 172, 1)}${palm(182, 170, .8)}`,
+      KR: `<g transform="translate(206 74)"><path d="M10 40h100v46H10z" fill="#ff8a7a" ${s}/><path d="M50 56h20v30H50z" fill="${I}"/><path d="M-10 42q16-4 24-24h92q8 20 24 24q-70 8-140 0z" fill="#2bb673" ${s}/><path d="M26 18q8-3 12-14h44q4 11 12 14z" fill="#7be0b5" ${s}/></g>`,
+    }[cc] || `<g transform="translate(262 78)"><path d="M0-52a34 34 0 0 1 34 34c0 18-16 28-24 40h-20c-8-12-24-22-24-40a34 34 0 0 1 34-34z" fill="#ff6b6b" ${s}/><path d="M0-52c-12 10-14 50-8 74h16c6-24 4-64-8-74z" fill="#ffd84d" ${s}/><path d="M-9 30h18v14H-9zM-8 22v8M8 22v8" fill="#b5793f" ${s}/></g>${palm(356, 172, 1)}`;
+    return `<svg viewBox="0 0 400 210" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="400" height="210" fill="#a9e2ff"/><circle cx="66" cy="58" r="26" fill="#ffd84d" ${s}/>
+      ${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<path d="M66 22v-9" transform="rotate(${a} 66 58)" ${s}/>`).join('')}
+      ${cloud(120, 40, .9)}${cloud(318, 32, .75)}${scene}
+      <path d="M-5 172q60-34 130-10t140 4t140-8v60H-5z" fill="#8ee07a" ${s}/><path d="M-5 192q70-16 150-4t260-6v40H-5z" fill="#5cc85a" ${s}/></svg>`;
+  }
+  function when(p) {
+    if (!nDays(p)) return '';
+    const t = today(), a = diff(t, p.start);
+    if (a > 0) return `⏳ อีก ${a} วัน`;
+    if (diff(t, p.end) >= 0) return `🎉 วันที่ ${dayOf(p, t)} ของทริป`;
+    return '✓ จบแล้ว';
+  }
+  function nightsMissing(p) {
+    const miss = [];
+    for (let d = 1; d < nDays(p); d++) {
+      const night = addDays(p.start, d - 1);
+      if (!p.books.some((b) => b.type === 'stay' && b.date <= night && b.date2 > night)) miss.push(night);
+    }
+    return miss;
+  }
+  function vOver() {
+    const { plan: p, trip, ro } = P, n = nDays(p), miss = nightsMissing(p), tot = spent().reduce((s, x) => s + (x.thb || 0), 0);
+    const cities = [...new Set(p.places.map((x) => x.city).filter(Boolean))].slice(0, 12), ccs = [...new Set(p.places.map((x) => x.cc).filter(Boolean))];
+    const planned = p.places.filter((x) => x.day).length, km = tripKm(p), buddy = ro ? '' : Game.partnerArt();
+    const cats = Object.entries(BOOK).map(([k, b]) => [k, b, p.books.filter((x) => x.type === k)]).filter(([, , l]) => l.length);
+    const cat = cats.some(([k]) => k === P.bcat) ? P.bcat : cats[0]?.[0];
+    return `<div class="pl-hero">${hero(mainCC(p))}${buddy ? `<div class="pl-buddy">${buddy}</div>` : ''}</div>
+      <div class="pl-name"><h2>${esc(trip.name)}</h2><span>${n ? `${fmt(p.start)} – ${fmt(p.end, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''} ${when(p) ? `<i class="tag">${when(p)}</i>` : ''}</span></div>
+      ${n || ro ? '' : btn('edit', '🗓️ ใส่วันเดินทางก่อน แล้ววางแผนรายวันได้เลย', 'primary pl-wide')}
+      <div class="pl-stats">
+        ${btn('tab', `<span>🗓️</span><b>${n ? `${n} วัน` : '–'}</b><small>${n > 1 ? `${n - 1} คืน` : n ? 'ไปเช้าเย็นกลับ' : 'ยังไม่มีวันที่'}</small>`, 'pl-stat', 'data-tab="days" style="--c:#8fd3ff"')}
+        <div class="pl-stat" style="--c:#c9b6ff"><span>🛏️</span><b>${n > 1 && !(ro && !p.books.length) ? `${n - 1 - miss.length}/${n - 1} คืน` : '–'}</b><small>${ro && !p.books.length ? 'ไม่ได้แชร์ที่พัก' : n > 1 ? (miss.length ? `ขาดที่พัก ${fmt(miss[0])}${miss.length > 1 ? ` +${miss.length - 1}` : ''}` : 'มีที่พักครบ ✓') : 'ที่พัก'}</small></div>
+        ${btn('tab', `<span>📍</span><b>${p.places.length} ที่</b><small>ลงแผนแล้ว ${planned}</small>`, 'pl-stat', 'data-tab="places" style="--c:#ffb9a3"')}
+        ${btn('tab', `<span>💰</span><b>${tot ? baht(tot) : '–'}</b><small>${p.budget ? `จากงบ ${baht(p.budget)}` : 'ยังไม่ตั้งงบ'}</small>`, 'pl-stat', 'data-tab="money" style="--c:#ffd84d"')}
+      </div>
+      <div class="card pl-card">${cardHead('📖', 'เกี่ยวกับทริปนี้')}
+        ${ro ? `<p class="pl-about">${esc(p.about) || '<span class="muted">ไม่มีคำบรรยาย</span>'}</p>` : `<textarea id="plAbout" placeholder="ไปกับใคร อยากให้ทริปนี้เป็นยังไง...">${esc(p.about)}</textarea>`}
+        ${ccs.length || cities.length ? `<div class="row pl-tags">${ccs.map((c) => `<span class="pl-tag on">${flag(c)} ${c}</span>`).join('')}${cities.map((c) => `<span class="pl-tag">📍 ${esc(c)}</span>`).join('')}</div>` : ''}
+        <p class="pl-facts">👥 ${p.people} คน${km ? ` · 🛣️ ในทริปราว ${km} กม.` : ''}</p></div>
+      <div class="card pl-card">${cardHead('🎫', `การจอง${p.books.length ? ` <i class="tag">${p.books.length}</i>` : ''}`)}
+        ${cats.length ? `<div class="pl-bcats">${cats.map(([k, b, l]) => btn('bcat', `<span>${b.ic}</span>${b.label}<small>${l.length} รายการ</small>`, k === cat ? 'on' : '', `data-k="${k}" style="--c:${b.c}"`)).join('')}</div>
+          ${p.books.filter((b) => b.type === cat).sort(byWhen).map(bookCard).join('')}` : `<p class="muted">${ro ? 'เจ้าของทริปไม่ได้แชร์การจอง' : 'เก็บเที่ยวบิน ที่พัก รถเช่า ไว้ดูที่เดียว'}</p>`}
+        <div class="row pl-edit">${Object.entries(BOOK).map(([k, b]) => btn('book', `＋ ${b.ic} ${b.label}`, 'chip', `data-type="${k}"`)).join('')}</div></div>
+      ${ro ? '' : `<div class="card pl-card">${cardHead('🗺️', 'หมุดที่ไปมาแล้ว')}<p class="muted">ปักจริงในทริปนี้ ${P.pins.length} ที่</p>
+        <div class="row">${P.pins.length ? btn('route', '🗺️ ดูเส้นทางบนลูกโลก') : ''}${activeTrip.get() === trip.id ? '<span class="pl-tag on">✓ หมุดใหม่เข้าทริปนี้</span>' : btn('use', '📍 ให้หมุดใหม่เข้าทริปนี้')}</div></div>`}`;
+  }
+  const byWhen = (a, b) => `${a.date}${a.dep || ''}`.localeCompare(`${b.date}${b.dep || ''}`);
+  function bookCard(b) {
+    const price = b.amount > 0 ? fmtMoney(b.amount, b.currency) : '';
+    const foot = [b.name, b.no, price].filter(Boolean).map(esc).join(' · ');
+    const wrap = (inner) => `<button class="pl-book" data-p="book" data-id="${esc(b.id)}" style="--c:${BOOK[b.type].c}">${inner}</button>`;
+    if (b.type === 'flight' || b.type === 'train') {
+      const len = b.type === 'flight' ? flightLen(b) : null, plus = b.date2 && b.date ? diff(b.date, b.date2) : 0;
+      const side = (code, time, extra = '') => `<div><b>${esc(time || '--:--')}${extra}</b><small>${esc(code || '?')}${AIR[code] && b.type === 'flight' ? ` · ${AIR[code].name}` : ''}</small></div>`;
+      return wrap(`<div class="pl-bdate">${fmtW(b.date)}</div><div class="pl-leg">${side(b.from, b.dep)}<span class="pl-fly"><i>${BOOK[b.type].ic}</i>${len ? `<small>${fmtMin(len)}</small>` : ''}</span>${side(b.to, b.arr, plus > 0 ? `<sup>+${plus}</sup>` : '')}</div>${foot ? `<div class="pl-bfoot">${foot}</div>` : ''}`);
+    }
+    const nights = b.date && b.date2 ? diff(b.date, b.date2) : 0;
+    return wrap(`<div class="pl-bdate">${fmtW(b.date)}${b.date2 ? ` → ${fmtW(b.date2)}` : ''}</div><div class="pl-bname"><b>${esc(b.name || BOOK[b.type].label)}</b>${nights > 0 ? `<i class="tag">${nights} ${b.type === 'stay' ? 'คืน' : 'วัน'}</i>` : ''}</div>${price ? `<div class="pl-bfoot">${esc(price)}</div>` : ''}`);
+  }
+
+  /* ---- places + days ---- */
+  const placesOf = (p, d) => p.places.filter((x) => (x.day || 0) === d);
+  const hasPos = (x) => Number.isFinite(x.lat) && Number.isFinite(x.lng);
+  const roadM = (a, b) => distM(a.lat, a.lng, b.lat, b.lng) * 1.3;
+  function dayM(list) { const q = list.filter(hasPos); let m = 0; for (let i = 1; i < q.length; i++) m += roadM(q[i - 1], q[i]); return m; }
+  const tripKm = (p) => { let m = 0; for (let d = 1; d <= nDays(p); d++) m += dayM(placesOf(p, d)); return Math.round(m / 1000); };
+  const badge = (txt, c) => `<span class="pl-num" style="--c:${c}">${txt}</span>`;
+  function placeRow(x, num) {
+    return `<button class="pl-place" data-p="place" data-id="${esc(x.id)}">${num}<span class="pl-pt"><b>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(x.name)}${x.pinId ? ' ✅' : ''}</b>
+      <small>${esc(x.icon || '📍')} ${esc(x.sub || (hasPos(x) ? '' : 'ยังไม่มีตำแหน่ง'))}</small>${x.note ? `<em>📝 ${esc(x.note)}</em>` : ''}</span></button>`;
+  }
+  function vPlaces() {
+    const { plan: p, ro } = P, saved = placesOf(p, 0), n = nDays(p);
+    const days = Array.from({ length: n }, (_, i) => i + 1).filter((d) => placesOf(p, d).length);
+    return `${ro ? '' : btn('add', '🔎 หาที่อยากไป แล้วเก็บไว้', 'primary pl-wide', 'data-day="0"')}
+      <div class="pl-sec">⭐ ที่เก็บไว้ ยังไม่ลงวัน <i class="tag">${saved.length}</i></div>
+      ${saved.map((x) => placeRow(x, badge('★', dayColor(0)))).join('') || `<p class="muted">${p.places.length ? 'ลงแผนครบทุกที่แล้ว 🎉' : 'ยังไม่มี ลองค้นชื่อที่เที่ยวหรือร้านที่อยากไป'}</p>`}
+      ${days.map((d) => `<div class="pl-sec">${badge(d, dayColor(d))} วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}</div>${placesOf(p, d).map((x) => placeRow(x, badge(d, dayColor(d)))).join('')}`).join('')}`;
+  }
+  // flights, check-ins and car pick-ups that belong on a date
+  function events(p, date) {
+    const ev = [];
+    for (const b of p.books) {
+      const add = (t, ic, txt, at = t || '') => ev.push({ t: t || '', at, ic, txt, id: b.id }); // at: where it sorts in the day
+      if (b.type === 'flight' || b.type === 'train') {
+        const ic = BOOK[b.type].ic, tag = [b.name, b.no].filter(Boolean).join(' ');
+        if (b.date === date) add(b.dep, ic, `ออกจาก ${b.from || '?'} ไป ${b.to || '?'}${(b.date2 || b.date) === date && b.arr ? ` ถึง ${b.arr}` : ''}${tag ? ` · ${tag}` : ''}`);
+        else if (b.date2 === date) add(b.arr, ic, `ถึง ${b.to || '?'}${tag ? ` · ${tag}` : ''}`);
+      } else {
+        const w = b.type === 'stay' ? ['เช็คอิน', 'เช็คเอาท์'] : ['รับรถ', 'คืนรถ'];
+        if (b.date === date) add('', BOOK[b.type].ic, `${w[0]} ${b.name || ''}`, '~'); // after the flights
+        if (b.date2 === date) add('', BOOK[b.type].ic, `${w[1]} ${b.name || ''}`);
+      }
+    }
+    return ev.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  }
+  function vDays() {
+    const { plan: p, ro } = P, n = nDays(p);
+    if (!n) return `<div class="pl-empty"><div>🗓️</div><b>ยังไม่ได้ใส่วันเดินทาง</b>${ro ? '' : btn('edit', 'ใส่วันเดินทาง', 'primary')}</div>`;
+    const d = P.day, date = addDays(p.start, d - 1), list = placesOf(p, d), pos = list.filter(hasPos);
+    const chips = Array.from({ length: n }, (_, i) => i + 1).map((k) => { const dt = addDays(p.start, k - 1); return btn('day', `<small>วันที่ ${k}</small><b>${fmt(dt, { day: 'numeric' })}</b><small>${fmt(dt, { weekday: 'short' })}</small>`, k === d ? 'on' : '', `data-d="${k}" style="--c:${dayColor(k)}"`); }).join('');
+    let k = 0, prev = null;
+    const rows = list.map((x, i) => {
+      let leg = '';
+      if (hasPos(x)) {
+        if (prev) leg = `<a class="pl-hop" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${prev.lat},${prev.lng}&destination=${x.lat},${x.lng}">↓ ${fmtDist(roadM(prev, x))} · ${travelHint(distM(prev.lat, prev.lng, x.lat, x.lng))} <u>ดูทาง</u></a>`;
+        prev = x;
+      }
+      return `${leg}<div class="pl-row">${placeRow(x, badge(hasPos(x) ? ++k : '–', dayColor(d)))}<span class="pl-move pl-edit">${btn('up', '▲', '', `data-id="${esc(x.id)}" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}`)}${btn('down', '▼', '', `data-id="${esc(x.id)}" aria-label="เลื่อนลง" ${i < list.length - 1 ? '' : 'disabled'}`)}</span></div>`;
+    }).join('');
+    const sleep = p.books.filter((b) => b.type === 'stay' && b.date <= date && b.date2 > date);
+    const ll = (x) => `${x.lat},${x.lng}`, mid = pos.slice(1, -1).slice(0, 9);
+    return `<div class="pl-days">${chips}</div>
+      <div class="pl-sec">${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })}${pos.length > 1 ? ` <i class="tag">≈ ${fmtDist(dayM(list))}</i>` : ''}</div>
+      ${events(p, date).map((e) => `<button class="pl-ev" data-p="book" data-id="${esc(e.id)}">${e.ic} ${e.t ? `<b>${esc(e.t)}</b> ` : ''}${esc(e.txt)}</button>`).join('')}
+      ${rows || '<p class="muted">วันนี้ยังว่างอยู่</p>'}
+      ${sleep.map((b) => `<div class="pl-ev">🌙 คืนนี้นอนที่ <b>${esc(b.name || 'ที่พัก')}</b></div>`).join('')}
+      <div class="row pl-foot">${ro ? '' : btn('add', `＋ เพิ่มที่ในวันที่ ${d}`, 'primary', `data-day="${d}"`)}
+      ${pos.length > 1 ? `<a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${ll(pos[0])}&destination=${ll(pos[pos.length - 1])}${mid.length ? `&waypoints=${encodeURIComponent(mid.map(ll).join('|'))}` : ''}">🧭 เปิดทั้งวันใน Google Maps</a>` : ''}</div>`;
+  }
+
+  /* ---- money ---- */
+  function spent() {
+    const p = P.plan;
+    return [
+      ...p.books.filter((b) => b.amount > 0).map((b) => ({ id: b.id, act: 'book', cat: BOOK[b.type].cat, name: b.name || (b.from ? `${b.from} – ${b.to}` : BOOK[b.type].label), amount: b.amount, currency: b.currency, thb: b.thb, day: dayOf(p, b.date) })),
+      ...p.costs.map((c) => ({ ...c, act: 'cost', day: c.day <= nDays(p) ? c.day : 0 })),
+      ...P.exp.map((x) => ({ id: x.pinId, act: 'pin', cat: x.cat, name: `${x.note || EXP_CATS[x.cat]?.[1] || ''} · ${P.pins.find((q) => q.id === x.pinId)?.name || ''}`, amount: x.amount, currency: x.currency, thb: x.thb, day: dayOf(p, localDay(x.created)) })),
+    ];
+  }
+  function vMoney() {
+    const { plan: p, ro } = P, items = spent(), n = nDays(p), sum = (l) => l.reduce((s, x) => s + (x.thb || 0), 0), tot = sum(items);
+    const left = p.budget - tot, byCat = Object.keys(EXP_CATS).map((k) => [k, items.filter((x) => (EXP_CATS[x.cat] ? x.cat : 'other') === k)]).filter(([, l]) => l.length).sort((a, b) => sum(b[1]) - sum(a[1]));
+    const groups = P.by === 'cat' ? byCat.map(([k, l]) => [EXP_CATS[k][0], EXP_CATS[k][1], EXP_CATS[k][2], l])
+      : Array.from({ length: n + 1 }, (_, d) => [d ? d : '✨', d ? `วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}` : 'นอกวันทริป / ไม่ระบุวัน', dayColor(d), items.filter((x) => (x.day || 0) === d)]).filter((g) => g[3].length);
+    const row = (x) => `<button class="pl-item" data-p="${x.act}" data-id="${esc(x.id)}"><span>${esc(x.name)}</span><b>${x.thb == null ? esc(fmtMoney(x.amount, x.currency)) : baht(x.thb)}${x.currency !== 'THB' && x.thb != null ? `<small>${esc(fmtMoney(x.amount, x.currency))}</small>` : ''}</b></button>`;
+    return `<div class="card pl-card pl-money"><small>ใช้ไปและจองไว้แล้ว</small><div class="pl-total">${baht(tot)}</div>
+        ${p.budget ? `<div class="pl-left ${left < 0 ? 'over' : ''}">${left < 0 ? `เกินงบ ${baht(-left)}` : `เหลือ ${baht(left)}`}</div>` : ''}
+        <div class="bar">${byCat.map(([k, l]) => `<span style="width:${(sum(l) / Math.max(tot, p.budget, 1)) * 100}%;background:${EXP_CATS[k][2]}"></span>`).join('')}</div>
+        <div class="legend">${p.budget ? `จากงบ ${baht(p.budget)} · ใช้ ${Math.round((tot / p.budget) * 100)}%` : 'ยังไม่ได้ตั้งงบ'}</div>
+        ${ro ? '' : btn('budget', p.budget ? '✏️ แก้งบ' : '🎯 ตั้งงบทริป')}</div>
+      <div class="pl-stats pl-3"><div class="pl-stat" style="--c:#8fd3ff"><small>เฉลี่ยต่อวัน</small><b>${n ? baht(tot / n) : '–'}</b></div><div class="pl-stat" style="--c:#7be0b5"><small>ต่อคน (${p.people})</small><b>${baht(tot / (p.people || 1))}</b></div><div class="pl-stat" style="--c:#c9b6ff"><small>รายการ</small><b>${items.length}</b></div></div>
+      ${ro ? '' : btn('cost', '＋ จดค่าใช้จ่าย', 'primary pl-wide')}
+      ${items.length ? `<div class="pl-seg">${btn('by', 'ตามหมวด', P.by === 'cat' ? 'on' : '', 'data-k="cat"')}${btn('by', 'ตามวัน', P.by === 'day' ? 'on' : '', 'data-k="day"')}</div>` : ''}
+      ${groups.map(([ic, label, c, l]) => `<details class="card pl-card pl-group" open><summary><span class="exp-ic" style="--c:${c}">${ic}</span><span><b>${label}</b><small>${l.length} รายการ</small></span><span><b>${baht(sum(l))}</b><small>${tot ? Math.round((sum(l) / tot) * 100) : 0}% ของทั้งหมด</small></span></summary>${l.map(row).join('')}</details>`).join('')
+        || `<p class="muted">${ro ? 'เจ้าของทริปไม่ได้แชร์งบ' : 'ราคาจากการจอง และเงินที่จดไว้ในหมุด จะมารวมที่นี่ให้เอง'}</p>`}`;
+  }
+
+  /* ---- checklists ---- */
+  function vChecks() {
+    const { plan: p, ro } = P;
+    return `<div class="pl-stats pl-3">${Object.entries(CHECKS).map(([k, c]) => { const l = p.checks[k], ok = l.filter((x) => x.done).length; return `<div class="pl-stat"><span>${c.ic}</span><small>${c.label}</small><b>${l.length ? `${ok}/${l.length}` : '–'}</b><i class="pl-prog"><i style="width:${l.length ? (ok / l.length) * 100 : 0}%"></i></i></div>`; }).join('')}</div>
+      ${Object.entries(CHECKS).map(([k, c]) => `<div class="card pl-card">${cardHead(c.ic, c.label)}
+        ${p.checks[k].map((x) => `<div class="pl-chk ${x.done ? 'done' : ''}"><button data-p="chk" data-k="${k}" data-id="${esc(x.id)}" role="checkbox" aria-checked="${!!x.done}"><i>${x.done ? '✓' : ''}</i><span>${esc(x.t)}</span></button>${btn('chkDel', '✕', 'pl-x pl-edit', `data-k="${k}" data-id="${esc(x.id)}" aria-label="ลบ"`)}</div>`).join('') || `<p class="muted">${ro ? 'ไม่มีรายการ' : c.hint}</p>`}
+        <form class="pl-chkadd pl-edit" data-k="${k}"><input name="t" placeholder="เพิ่มรายการ..." maxlength="120" enterkeyhint="done"><button class="ghost" aria-label="เพิ่ม">＋</button></form>
+        ${p.checks[k].length ? '' : btn('preset', '✨ ใส่รายการแนะนำให้', 'chip pl-edit', `data-k="${k}"`)}</div>`).join('')}`;
+  }
+
+  /* ---------------- map ---------------- */
+  let marks = [], mapReady = false, mapKey = '';
+  map.once('load', () => { mapReady = true; if (P && (P.tab === 'places' || P.tab === 'days')) drawMap(); });
+  function clearMap() {
+    marks.forEach((m) => m.remove());
+    marks = [];
+    mapKey = '';
+    for (const id of ['plan-line', 'plan-line-c', 'plan-air']) if (map.getLayer(id)) map.removeLayer(id);
+    for (const id of ['plan-line', 'plan-air']) if (map.getSource(id)) map.removeSource(id);
+  }
+  function arc(a, b) { // great circle, longitudes unwrapped so it can cross the date line
+    const R = Math.PI / 180, v = ({ lat, lng }) => [Math.cos(lat * R) * Math.cos(lng * R), Math.cos(lat * R) * Math.sin(lng * R), Math.sin(lat * R)];
+    const p = v(a), q = v(b), w = Math.acos(Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])), out = [];
+    if (w < 1e-6) return [[a.lng, a.lat], [b.lng, b.lat]];
+    for (let i = 0; i <= 48; i++) {
+      const t = i / 48, s1 = Math.sin((1 - t) * w) / Math.sin(w), s2 = Math.sin(t * w) / Math.sin(w), c = p.map((x, k) => x * s1 + q[k] * s2);
+      let lng = Math.atan2(c[1], c[0]) / R;
+      if (out.length) { const l = out[out.length - 1][0]; while (lng - l > 180) lng -= 360; while (lng - l < -180) lng += 360; }
+      out.push([lng, Math.atan2(c[2], Math.hypot(c[0], c[1])) / R]);
+    }
+    return out;
+  }
+  function drawMap() {
+    if (!mapReady) return;
+    const { plan: p, tab, day } = P, n = nDays(p), pts = [], lines = [], air = [];
+    const key = `${tab}|${tab === 'days' ? day : ''}|${JSON.stringify(p.places.map((x) => [x.id, x.lat, x.day]))}|${p.start}|${p.books.map((b) => [b.from, b.to, b.date, b.date2]).join()}`;
+    if (key === mapKey) return;
+    clearMap();
+    mapKey = key;
+    const mark = (lng, lat, txt, c, id) => {
+      const m = document.createElement('div');
+      m.className = 'pl-mark';
+      m.style.setProperty('--c', c);
+      m.textContent = txt;
+      if (id) m.addEventListener('click', (e) => { e.stopPropagation(); editPlace(id); });
+      marks.push(new maplibregl.Marker({ element: m }).setLngLat([lng, lat]).addTo(map));
+      pts.push([lng, lat]);
+    };
+    for (let d = tab === 'days' ? day : 0; d <= (tab === 'days' ? day : n); d++) {
+      const l = placesOf(p, d).filter(hasPos);
+      l.forEach((x, i) => mark(x.lng, x.lat, tab === 'days' ? i + 1 : d || '★', dayColor(d), x.id));
+      if (d && l.length > 1) lines.push({ type: 'Feature', properties: { c: dayColor(d) }, geometry: { type: 'LineString', coordinates: l.map((x) => [x.lng, x.lat]) } });
+    }
+    if (tab === 'days' && n) {
+      const date = addDays(p.start, day - 1);
+      for (const b of p.books) {
+        const a = AIR[b.from], z = AIR[b.to];
+        if (b.type !== 'flight' || !a || !z || (b.date !== date && b.date2 !== date)) continue;
+        const line = arc(a, z), end = line[line.length - 1];
+        air.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
+        // with places on the map, stay zoomed in on them instead of on the whole flight
+        const keep = pts.length;
+        mark(a.lng, a.lat, '🛫', '#fff'); mark(end[0], end[1], '🛬', '#fff');
+        if (keep) pts.length = keep;
+      }
+    }
+    const src = (id, f) => map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: f } });
+    const layout = { 'line-cap': 'round', 'line-join': 'round' };
+    if (lines.length) {
+      src('plan-line', lines);
+      map.addLayer({ id: 'plan-line-c', type: 'line', source: 'plan-line', layout, paint: { 'line-color': '#2b2140', 'line-width': 7 } });
+      map.addLayer({ id: 'plan-line', type: 'line', source: 'plan-line', layout, paint: { 'line-color': ['get', 'c'], 'line-width': 3.5 } });
+    }
+    if (air.length) {
+      src('plan-air', air);
+      map.addLayer({ id: 'plan-air', type: 'line', source: 'plan-air', layout, paint: { 'line-color': '#2b2140', 'line-width': 3.5, 'line-dasharray': [1.5, 2] } });
+    }
+    if (pts.length) fit(pts);
+  }
+  function fit(pts) {
+    const wide = innerWidth >= 700, h = innerHeight;
+    const pad = wide ? { top: 90, bottom: 60, left: 60, right: 500 } : { top: 120, bottom: Math.round(h * 0.56) + 24, left: 44, right: 44 };
+    const b = pts.reduce((acc, c) => acc.extend(c), new maplibregl.LngLatBounds(pts[0], pts[0]));
+    map.fitBounds(b, { padding: pad, maxZoom: 14, duration: 900 });
+  }
+
+  /* ---------------- dialogs ---------------- */
+  let onSubmit = null;
+  function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; }
+  function modal(title, html, submit, okText = 'บันทึก') {
+    modalEl.innerHTML = `<form class="pl-dlg" novalidate><div class="pl-dh"><b>${title}</b><button type="button" class="icon" data-p="mclose" aria-label="ปิด">✕</button></div>${html}${submit ? `<button class="primary pl-wide">${okText}</button>` : ''}</form>`;
+    onSubmit = submit;
+    modalEl.classList.remove('hidden');
+  }
+  const F = (label, inner) => `<label class="pl-f"><span>${label}</span>${inner}</label>`;
+  const inp = (name, v, attrs = '') => `<input name="${name}" value="${esc(v ?? '')}" ${attrs}>`;
+  const curs = () => [...new Set(['THB', currencyOf(mainCC(P.plan)) || 'JPY', 'JPY', 'USD', 'EUR'])];
+  const curSel = (v) => `<select name="currency">${[...new Set([v || 'THB', ...curs()])].map((c) => `<option ${c === (v || 'THB') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+  const daySel = (v, none) => `<select name="day"><option value="0">${none}</option>${Array.from({ length: nDays(P.plan) }, (_, i) => i + 1).map((d) => `<option value="${d}" ${d === v ? 'selected' : ''}>วันที่ ${d} · ${fmtW(addDays(P.plan.start, d - 1))}</option>`).join('')}</select>`;
+  const money = (x) => `<div class="pl-2">${F('ราคา (ไม่ใส่ก็ได้)', inp('amount', x.amount || '', 'type="number" inputmode="decimal" min="0" step="any"'))}${F('สกุลเงิน', curSel(x.currency))}</div>`;
+  const num = (v) => { const n = parseFloat(v); return n > 0 && n < 1e9 ? n : 0; };
+
+  function editTrip() {
+    const { trip, plan: p } = P;
+    modal('✏️ ข้อมูลทริป', `${F('ชื่อทริป', inp('name', trip.name, 'maxlength="80"'))}
+      <div class="pl-2">${F('วันไป', inp('start', p.start, 'type="date"'))}${F('วันกลับ', inp('end', p.end, 'type="date"'))}</div>
+      <div class="pl-2">${F('ไปกี่คน', inp('people', p.people, 'type="number" inputmode="numeric" min="1" max="99"'))}${F('งบรวม (บาท)', inp('budget', p.budget || '', 'type="number" inputmode="numeric" min="0"'))}</div>`, async (f) => {
+      if (!f.name.trim()) return 'ตั้งชื่อทริปก่อนนะ';
+      if (!f.start !== !f.end) return 'ใส่ทั้งวันไปและวันกลับนะ';
+      if (f.start && f.end < f.start) return 'วันกลับต้องไม่มาก่อนวันไป';
+      if (f.start && diff(f.start, f.end) >= MAX_DAYS) return `ใส่ได้ไม่เกิน ${MAX_DAYS} วันต่อทริป`;
+      const shift = p.start && f.start ? diff(p.start, f.start) : 0;
+      if (shift && p.books.length && confirm('วันเดินทางเปลี่ยน เลื่อนวันที่ของการจองทั้งหมดตามไปด้วยไหม?')) {
+        for (const b of p.books) { if (b.date) b.date = addDays(b.date, shift); if (b.date2) b.date2 = addDays(b.date2, shift); }
+      }
+      trip.name = f.name.trim();
+      Object.assign(p, { start: f.start, end: f.end, people: Math.min(99, Math.max(1, parseInt(f.people, 10) || 1)), budget: num(f.budget) });
+      // days that no longer exist: keep the places, just take them off the calendar
+      let moved = 0;
+      for (const x of [...p.places, ...p.costs]) if (x.day > nDays(p)) { x.day = 0; moved++; }
+      updateCount();
+      if (moved) toast(`ทริปสั้นลง ย้าย ${moved} รายการกลับไปที่ “ยังไม่ลงวัน”`, 3500);
+    });
+  }
+  function editBook(id, type) {
+    const p = P.plan, old = p.books.find((b) => b.id === id), b = old || { type, date: p.start, date2: type === 'flight' || type === 'train' ? '' : p.end };
+    const B = BOOK[b.type], leg = b.type === 'flight' || b.type === 'train', fl = b.type === 'flight';
+    if (P.ro) return;
+    modal(`${B.ic} ${B.label}`, `${leg ? `
+      <div class="pl-2">${F(fl ? 'จาก (รหัสสนามบิน)' : 'จากสถานี', inp('from', b.from, fl ? 'list="plAir" placeholder="DMK" autocapitalize="characters" maxlength="3"' : 'maxlength="60"'))}${F(fl ? 'ไป' : 'ไปสถานี', inp('to', b.to, fl ? 'list="plAir" placeholder="FUK" autocapitalize="characters" maxlength="3"' : 'maxlength="60"'))}</div>
+      ${fl ? `<datalist id="plAir">${Object.entries(AIR).map(([c, a]) => `<option value="${c}">${a.name}</option>`).join('')}</datalist>` : ''}
+      <div class="pl-2">${F('วันที่ออก', inp('date', b.date, 'type="date"'))}${F('เวลาออก', inp('dep', b.dep, 'type="time"'))}</div>
+      <div class="pl-2">${F('วันที่ถึง', inp('date2', b.date2 || b.date, 'type="date"'))}${F('เวลาถึง', inp('arr', b.arr, 'type="time"'))}</div>
+      <div class="pl-2">${F(fl ? 'สายการบิน' : 'บริษัท/ขบวน', inp('name', b.name, 'maxlength="60"'))}${F(fl ? 'เลขเที่ยวบิน' : 'ที่นั่ง', inp('no', b.no, 'maxlength="20"'))}</div>`
+      : `${F(b.type === 'stay' ? 'ชื่อที่พัก' : 'บริษัทรถเช่า', inp('name', b.name, 'maxlength="80"'))}
+      <div class="pl-2">${F(b.type === 'stay' ? 'เช็คอิน' : 'วันรับรถ', inp('date', b.date, 'type="date"'))}${F(b.type === 'stay' ? 'เช็คเอาท์' : 'วันคืนรถ', inp('date2', b.date2, 'type="date"'))}</div>`}
+      ${money(b)}${F('โน้ต เช่น เลขจอง (ไม่ถูกแชร์ไปกับลิงก์)', inp('note', b.note, 'maxlength="200"'))}
+      ${old ? btn('bookDel', '🗑️ ลบการจองนี้', 'pl-del', `type="button" data-id="${esc(b.id)}"`) : ''}`, async (f) => {
+      if (!f.date) return 'ใส่วันที่ก่อนนะ';
+      if (f.date2 && f.date2 < f.date) return 'วันที่หลังมาก่อนวันแรก ลองดูอีกทีนะ';
+      if (fl) { f.from = f.from.trim().toUpperCase(); f.to = f.to.trim().toUpperCase(); }
+      if (leg && (!f.from || !f.to)) return 'ใส่ต้นทางกับปลายทางก่อนนะ';
+      if (b.type === 'stay' && (!f.date2 || f.date2 === f.date)) return 'ใส่วันเช็คเอาท์หลังวันเช็คอินนะ';
+      const nb = { ...b, ...f, id: b.id || uid(), amount: num(f.amount) };
+      nb.thb = nb.amount ? await toBaht(nb.amount, nb.currency) : null;
+      if (old) Object.assign(old, nb); else p.books.push(nb);
+      P.bcat = b.type;
+    });
+  }
+  function editCost(id) {
+    const p = P.plan, old = p.costs.find((c) => c.id === id), c = old || { cat: 'food', day: dayOf(p, today()) };
+    modal('💰 จดค่าใช้จ่าย', `<div class="exp-cats">${Object.entries(EXP_CATS).map(([k, [ic, l]]) => `<label><input type="radio" name="cat" value="${k}" ${k === c.cat ? 'checked' : ''}><span>${ic} ${l}</span></label>`).join('')}</div>
+      ${F('ค่าอะไร', inp('name', c.name, 'maxlength="80" placeholder="เช่น บัตรรถไฟ, ค่าเข้าชม"'))}
+      <div class="pl-2">${F('เท่าไหร่', inp('amount', c.amount || '', 'type="number" inputmode="decimal" min="0" step="any"'))}${F('สกุลเงิน', curSel(c.currency))}</div>
+      ${F('วันไหน', daySel(c.day, 'ไม่ระบุวัน'))}
+      ${old ? btn('costDel', '🗑️ ลบรายการนี้', 'pl-del', `type="button" data-id="${esc(c.id)}"`) : ''}`, async (f) => {
+      const amount = num(f.amount);
+      if (!amount) return 'ใส่จำนวนเงินก่อนนะ';
+      const nc = { ...c, id: c.id || uid(), cat: f.cat || 'other', name: f.name.trim() || EXP_CATS[f.cat]?.[1] || 'อื่นๆ', amount, currency: f.currency, day: +f.day, thb: await toBaht(amount, f.currency) };
+      if (old) Object.assign(old, nc); else p.costs.push(nc);
+    });
+  }
+  function editPlace(id) {
+    const x = P.plan.places.find((q) => q.id === id);
+    if (!x) return;
+    const links = hasPos(x) ? `<a class="chip" target="_blank" rel="noopener" href="${gmapsReview(x.name, x.city)}">⭐ รีวิวใน Google Maps</a><a class="chip" target="_blank" rel="noopener" href="${gmapsDir(x.lat, x.lng, 'transit')}">🧭 ไปยังไง</a>`
+      : `<a class="chip" target="_blank" rel="noopener" href="${gmapsReview(x.name, x.city)}">🔎 หาใน Google Maps</a>`;
+    if (P.ro) return modal(`${esc(x.icon || '📍')} ${esc(x.name)}`, `<p class="muted">${esc(x.sub || '')}</p>${x.note ? `<p>📝 ${esc(x.note)}</p>` : ''}<div class="row">${links}</div>`);
+    modal(`${esc(x.icon || '📍')} แก้ไขที่นี่`, `${F('ชื่อ', inp('name', x.name, 'maxlength="120"'))}
+      <div class="pl-2">${F('ไปวันไหน', daySel(x.day, '⭐ เก็บไว้ก่อน'))}${F('กี่โมง', inp('time', x.time, 'type="time"'))}</div>
+      ${F('โน้ต', inp('note', x.note, 'maxlength="300" placeholder="เช่น จองคิวก่อน, ปิดวันจันทร์"'))}
+      <div class="row">${links}</div>
+      <div class="row">${x.pinId ? '<span class="pl-tag on">✅ ไปมาแล้ว</span>' : btn('arrive', '📍 ถึงแล้ว ปักหมุดจริง', 'chip', `type="button" data-id="${esc(x.id)}"`)}${btn('placeDel', '🗑️ ลบ', 'chip', `type="button" data-id="${esc(x.id)}"`)}</div>`, async (f) => {
+      const day = +f.day, moved = day !== (x.day || 0);
+      Object.assign(x, { name: f.name.trim() || x.name, day, time: f.time, note: f.note.trim() });
+      if (moved) { P.plan.places.splice(P.plan.places.indexOf(x), 1); P.plan.places.push(x); }
+      sortByTime(day);
+    });
+  }
+  // once every stop of a day has a time, keep the day in clock order
+  function sortByTime(day) {
+    const l = placesOf(P.plan, day);
+    if (!day || l.length < 2 || l.some((x) => !x.time)) return;
+    const s = [...l].sort((a, b) => a.time.localeCompare(b.time));
+    let i = 0;
+    P.plan.places = P.plan.places.map((x) => ((x.day || 0) === day ? s[i++] : x));
+  }
+  function movePlace(id, step) {
+    const a = P.plan.places, x = a.find((q) => q.id === id), l = placesOf(P.plan, x.day), y = l[l.indexOf(x) + step];
+    if (!y) return;
+    const i = a.indexOf(x), j = a.indexOf(y);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+
+  /* ---- find a place to add ---- */
+  let searchSeq2 = 0, hits = [], typing = null, addDay = 0;
+  function addPlace(day) {
+    addDay = day;
+    modal(day ? `🔎 เพิ่มที่ในวันที่ ${day}` : '🔎 หาที่อยากไป', `<input id="plQ" class="ask-name" type="search" placeholder="ชื่อที่ หรือวางจาก Google Maps" enterkeyhint="search" autocomplete="off"><div id="plHits"></div>`, () => { deepSearch(); return ''; }, '🔎 ค้นหา');
+    hits = [];
+    $('#plQ').focus();
+  }
+  const row = (h, i) => `<button type="button" class="res" data-p="pick" data-i="${i}"><span class="res-ic">${esc(h.icon)}</span><span><div class="res-nm">${esc(h.name)}</div><div class="res-sub">${esc(h.sub)}</div></span><b class="pl-plus">＋</b></button>`;
+  function showHits(q, list, state) {
+    if (!$('#plHits')) return;
+    hits = [...list, { name: q, sub: 'เพิ่มแค่ชื่อ ยังไม่มีตำแหน่งบนแผนที่', icon: '📝', nameOnly: true }];
+    $('#plHits').innerHTML = (state === 'loading' ? '<p class="muted"><span class="spin">🔎</span> กำลังค้นหา...</p>' : '') + (q ? hits.map(row).join('') : '');
+  }
+  async function ownHits(q) {
+    return (await ownPinHits(q)).map((p) => ({ name: p.name, lat: p.lat, lng: p.lng, cc: p.cc, city: p.area, icon: '📍', sub: `หมุดของเรา · ${[p.area, p.country].filter(Boolean).join(', ')}` }));
+  }
+  function pasted(q) { // a Google Maps link or coordinates
+    if (!/https?:\/\/|^-?\d{1,2}\.\d+\s*,/.test(q)) return null;
+    const s = parseShared(q);
+    if (s.lat != null) return { q: s.name || 'จุดบนแผนที่', list: [{ name: s.name || 'จุดบนแผนที่', lat: s.lat, lng: s.lng, icon: '🎯', sub: `ตำแหน่งจากลิงก์ · ${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}` }] };
+    if (!s.name) toast('ลิงก์สั้นเปิดดูตำแหน่งไม่ได้ พิมพ์ชื่อที่แทนนะ', 3500);
+    return { q: s.name, list: null };
+  }
+  async function find(deep) {
+    const seq = ++searchSeq2, raw = $('#plQ')?.value.trim() || '';
+    clearTimeout(typing);
+    if (raw.length < 2) return showHits('', []);
+    const pa = pasted(raw), q = pa ? pa.q : raw;
+    if (pa?.list) return showHits(q, pa.list);
+    if (!q) return showHits('', []);
+    const own = await ownHits(q);
+    if (seq !== searchSeq2) return;
+    showHits(q, own, 'loading');
+    const go = async () => {
+      const [a, b] = await Promise.allSettled([deep ? nominatimSearch(q, () => seq !== searchSeq2) : [], photonSearch(q)]);
+      if (seq !== searchSeq2) return;
+      showHits(q, [...own, ...mergePlaces(a.value || [], b.value || [])]);
+      if (b.status === 'rejected' && !(a.value || []).length) toast('ค้นไม่ได้ (เน็ตไม่ดี?) เพิ่มแค่ชื่อไว้ก่อนได้', 3000);
+    };
+    if (deep) go(); else typing = setTimeout(go, 350);
+  }
+  const deepSearch = () => find(true);
+  modalEl.addEventListener('input', (e) => { if (e.target.id === 'plQ') find(false); });
+  const toPlace = (h, day) => ({ id: uid(), name: h.name, lat: h.nameOnly ? null : h.lat, lng: h.nameOnly ? null : h.lng, cc: h.cc || '', city: h.city || '', sub: h.nameOnly ? '' : h.sub.replace(/^หมุดของเรา · /, ''), icon: h.nameOnly ? '📍' : h.icon, day, time: '', note: '' });
+
+  // from the search box on the main map
+  async function quickSave(r) {
+    const id = activeTrip.get(), trip = id && await dbGet('trips', id);
+    if (!trip) return toast('เปิด 📚 แล้วเริ่มทริปก่อน ถึงจะเก็บที่เข้าแพลนได้', 3500);
+    trip.plan = norm(trip.plan);
+    trip.plan.places.push(toPlace(r, 0));
+    await dbPut('trips', trip);
+    toast(`⭐ เก็บเข้า “${esc(trip.name)}” แล้ว`);
+  }
+
+  /* ---------------- sharing: the plan is packed into the link itself ---------------- */
+  const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  async function pipe(u8, stream, max = Infinity) {
+    const rd = new Blob([u8]).stream().pipeThrough(stream).getReader(), parts = [];
+    let size = 0;
+    for (;;) {
+      const { done: end, value } = await rd.read();
+      if (end) break;
+      size += value.length;
+      if (size > max) { rd.cancel(); throw new Error('too big'); }
+      parts.push(value);
+    }
+    return new Uint8Array(await new Blob(parts).arrayBuffer());
+  }
+  async function pack(trip, o) {
+    const p = trip.plan, r5 = (x) => (x == null ? null : Math.round(x * 1e5) / 1e5);
+    const data = { v: 1, n: trip.name, s: p.start, e: p.end, k: p.people, a: o.notes ? p.about : '',
+      p: p.places.map((x) => [x.name, r5(x.lat), r5(x.lng), x.cc, x.city, x.sub, x.icon, x.day || 0, x.time, o.notes ? x.note : '']) };
+    if (o.books) data.b = p.books.map((b) => [b.type, b.from, b.to, b.date, b.dep, b.date2, b.arr, b.name, b.no, ...(o.money ? [b.amount, b.currency, b.thb] : [])]);
+    if (o.money) { data.g = p.budget; data.c = p.costs.map((c) => [c.cat, c.name, c.amount, c.currency, c.thb, c.day]); }
+    if (o.checks) data.x = Object.fromEntries(Object.keys(CHECKS).map((k) => [k, p.checks[k].map((x) => x.t)]));
+    const raw = new TextEncoder().encode(JSON.stringify(data));
+    const body2 = typeof CompressionStream === 'function' ? `1${b64(await pipe(raw, new CompressionStream('gzip')))}` : `0${b64(raw)}`;
+    return `${location.origin}${location.pathname}#trip=${body2}`;
+  }
+  // links come from other people: keep only the fields we know, with sane types and sizes
+  async function unpack(link) {
+    const m = /#trip=([01])([\w-]+)/.exec(link);
+    if (!m || m[2].length > 2e5) throw new Error('bad link');
+    const u8 = m[1] === '1' ? await pipe(unb64(m[2]), new DecompressionStream('gzip'), 1e6) : unb64(m[2]);
+    const d = JSON.parse(new TextDecoder().decode(u8));
+    const S = (v, n = 120) => (typeof v === 'string' ? v.slice(0, n) : ''), D = (v) => (toUTC(v) ? v : ''), T = (v) => (/^\d\d:\d\d$/.test(v) ? v : '');
+    const N = (v) => (Number.isFinite(v) && v >= 0 && v < 1e9 ? v : 0), L = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
+    const C = (v) => (/^[A-Z]{3}$/.test(v) ? v : 'THB'), CC = (v) => (/^[A-Z]{2}$/.test(v) ? v : ''), thb = (v) => (Number.isFinite(v) ? N(v) : null);
+    const plan = emptyPlan();
+    Object.assign(plan, { start: D(d.s), end: D(d.e), people: Math.max(1, Math.min(99, N(d.k) || 1)), about: S(d.a, 2000), budget: N(d.g) });
+    if (!plan.start || !plan.end || plan.end < plan.start) plan.start = plan.end = '';
+    const n = nDays(plan), day = (v) => (Number.isInteger(v) && v >= 1 && v <= n ? v : 0);
+    plan.places = L(d.p, 500).filter(Array.isArray).map((x) => {
+      const ok = Number.isFinite(x[1]) && Number.isFinite(x[2]) && Math.abs(x[1]) <= 90 && Math.abs(x[2]) <= 180;
+      return { id: uid(), name: S(x[0]) || 'สถานที่', lat: ok ? x[1] : null, lng: ok ? x[2] : null, cc: CC(x[3]), city: S(x[4], 60), sub: S(x[5], 160), icon: S(x[6], 8) || '📍', day: day(x[7]), time: T(x[8]), note: S(x[9], 300) };
+    });
+    plan.books = L(d.b, 100).filter((b) => Array.isArray(b) && Object.hasOwn(BOOK, b[0])).map((b) => ({ id: uid(), type: b[0], from: S(b[1], 60), to: S(b[2], 60), date: D(b[3]), dep: T(b[4]), date2: D(b[5]), arr: T(b[6]), name: S(b[7], 80), no: S(b[8], 20), amount: N(b[9]), currency: C(b[10]), thb: thb(b[11]) }));
+    plan.costs = L(d.c, 500).filter(Array.isArray).map((c) => ({ id: uid(), cat: Object.hasOwn(EXP_CATS, c[0]) ? c[0] : 'other', name: S(c[1], 80), amount: N(c[2]), currency: C(c[3]), thb: thb(c[4]), day: day(c[5]) }));
+    for (const k of Object.keys(CHECKS)) plan.checks[k] = L(d.x?.[k], 200).map((t) => ({ id: uid(), t: S(t), done: false })).filter((x) => x.t);
+    return { id: '', name: S(d.n, 80) || 'ทริปจากเพื่อน', created: Date.now(), plan };
+  }
+  async function openLink(link) {
+    try { await start(await unpack(link), true, 'over'); } catch {
+      if (location.hash.startsWith('#trip=')) history.replaceState(null, '', location.pathname);
+      toast('เปิดลิงก์ทริปนี้ไม่ได้ ลิงก์อาจขาดไปตอนส่ง ให้เพื่อนส่งใหม่อีกทีนะ', 4500);
+    }
+  }
+  function shareDlg() {
+    const tick = (k, l, on) => `<label class="pl-tick"><input type="checkbox" name="${k}" ${on ? 'checked' : ''}><span>${l}</span></label>`;
+    modal('📤 แชร์ทริปให้เพื่อน', `<p class="muted">เพื่อนเปิดลิงก์แล้วดูแพลนได้ และกดคัดลอกเป็นทริปของตัวเองได้ ใครมีลิงก์ก็เปิดดูได้นะ เลือกว่าจะใส่อะไรไปบ้าง</p>
+      <div class="pl-ticks">${tick('notes', '📝 คำบรรยายและโน้ต', true)}${tick('checks', '✅ เช็คลิสต์', true)}${tick('books', '🎫 การจอง (วัน เวลา ชื่อที่พัก)', false)}${tick('money', '💰 งบและราคา', false)}</div>
+      <p class="note">ไม่ส่งรูป หมุดที่ปักจริง และเลขจอง · แก้แพลนทีหลังต้องส่งลิงก์ใหม่</p>`, async (f) => {
+      const url = await pack(P.trip, f), name = P.trip.name;
+      try {
+        if (navigator.share) await navigator.share({ title: `แพลนทริป ${name}`, url });
+        else { await navigator.clipboard.writeText(url); toast('คัดลอกลิงก์แล้ว ✓ เอาไปวางส่งเพื่อนได้เลย', 3000); }
+      } catch (e) { if (e.name !== 'AbortError') prompt('คัดลอกลิงก์นี้ส่งให้เพื่อน', url); }
+    }, '📤 ส่งลิงก์');
+  }
+  async function copyTrip() {
+    const t = { ...P.trip, id: uid(), created: Date.now() };
+    if (!db) return toast('รอแป๊บนะ แอปกำลังเปิด ลองกดอีกที');
+    await dbPut('trips', t);
+    if (!activeTrip.get()) activeTrip.set(t.id);
+    history.replaceState(null, '', location.pathname);
+    await open(t.id);
+    const apart = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
+    toast(apart ? 'คัดลอกแล้ว ✓ ถ้าใช้แอปจากหน้าจอหลัก ให้เปิดแอป → 📚 → 📥 วางลิงก์ทริป แทนนะ (iPhone เก็บข้อมูลแยกกัน)' : 'คัดลอกเป็นทริปของเราแล้ว ✓ แก้ได้เต็มที่', apart ? 8000 : 3000);
+  }
+  function pasteLink() {
+    const s = prompt('วางลิงก์ทริปที่เพื่อนส่งมา');
+    if (s && s.trim()) openLink(s.trim());
+  }
+
+  /* ---------------- events ---------------- */
+  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy'];
+  const drop = (list, id) => { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); };
+  const ACT = { // return true → save and redraw
+    close, copy: copyTrip, share: shareDlg, edit: editTrip, mclose: closeModal,
+    grab: () => { panel.classList.toggle('tall'); },
+    tab: (d) => { P.tab = d.tab; render(true); },
+    day: (d) => { P.day = +d.d; render(true); el('.pl-days .on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); },
+    bcat: (d) => { P.bcat = d.k; render(); },
+    by: (d) => { P.by = d.k; render(); },
+    book: (d) => editBook(d.id, d.type),
+    bookDel: (d) => { if (!confirm('ลบการจองนี้?')) return false; drop(P.plan.books, d.id); closeModal(); return true; },
+    cost: (d) => editCost(d.id),
+    costDel: (d) => { drop(P.plan.costs, d.id); closeModal(); return true; },
+    budget: async () => { const v = prompt('งบรวมทั้งทริป (บาท)', P.plan.budget || ''); if (v === null) return false; P.plan.budget = num(v.replace(/,/g, '')); return true; },
+    add: (d) => addPlace(+d.day),
+    pick: (d) => { const h = hits[+d.i]; if (!h?.name) return false; P.plan.places.push(toPlace(h, addDay)); closeModal(); toast(addDay ? `เพิ่มในวันที่ ${addDay} แล้ว ✓` : '⭐ เก็บไว้แล้ว'); return true; },
+    place: (d) => editPlace(d.id),
+    placeDel: (d) => { if (!confirm('ลบที่นี่ออกจากแพลน?')) return false; drop(P.plan.places, d.id); closeModal(); return true; },
+    up: (d) => { movePlace(d.id, -1); return true; },
+    down: (d) => { movePlace(d.id, 1); return true; },
+    chk: (d) => { const x = P.plan.checks[d.k].find((q) => q.id === d.id); x.done = !x.done; return true; },
+    chkDel: (d) => { drop(P.plan.checks[d.k], d.id); return true; },
+    preset: (d) => { P.plan.checks[d.k] = CHECKS[d.k].pre.map((t) => ({ id: uid(), t, done: false })); return true; },
+    use: () => { activeTrip.set(P.trip.id); updateCount(); toast('หมุดใหม่จะเข้าทริปนี้ ✓'); render(); },
+    route: () => { const id = P.trip.id; hide(); showRoute(id); },
+    pin: (d) => { hide(); openPin(d.id); },
+    arrive: async (d) => { // turn a planned stop into a real pin, which is where photos and spending go
+      const { trip, plan } = P, x = plan.places.find((q) => q.id === d.id);
+      let at = x;
+      if (!hasPos(x)) {
+        try { at = await getPosition(); } catch { toast('ที่นี่ยังไม่มีตำแหน่ง และหาตำแหน่งเราไม่เจอ', 3500); return false; }
+      }
+      hide();
+      const pin = await createPin(at.lat, at.lng, x.name, { tripId: trip.id });
+      x.pinId = pin.id;
+      if (!hasPos(x)) Object.assign(x, { lat: at.lat, lng: at.lng });
+      await dbPut('trips', trip);
+      return false;
+    },
+  };
+  root.addEventListener('click', async (e) => {
+    if (e.target === modalEl) return closeModal();
+    const b = e.target.closest('[data-p]');
+    if (!b || !P || b.disabled) return;
+    const a = b.dataset.p;
+    if (P.ro && !READ_ONLY_OK.includes(a)) return;
+    if (b.type === 'submit' && b.form) e.preventDefault(); // these buttons act on their own, they don't submit the dialog
+    if ((await ACT[a]?.(b.dataset)) === true) { await save(); render(); }
+  });
+  root.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!P) return;
+    const f = Object.fromEntries(new FormData(e.target));
+    if (e.target.classList.contains('pl-chkadd')) {
+      if (P.ro || !f.t.trim()) return;
+      const k = e.target.dataset.k;
+      P.plan.checks[k].push({ id: uid(), t: f.t.trim(), done: false });
+      await save();
+      render();
+      return el(`.pl-chkadd[data-k="${k}"] input`).focus();
+    }
+    if (!onSubmit || P.ro) return;
+    const r = await onSubmit(f);
+    if (typeof r === 'string') { if (r) toast(r, 3000); return; } // a message means: stay in the dialog
+    if (!P) return;
+    closeModal();
+    await save();
+    render();
+  });
+  root.addEventListener('change', async (e) => {
+    if (e.target.id === 'plAbout' && P && !P.ro) { P.plan.about = e.target.value.slice(0, 2000); await save(); toast('บันทึกแล้ว ✓', 1000); }
+  });
+
+  if (location.hash.startsWith('#trip=')) openLink(location.hash);
+  addEventListener('hashchange', () => { if (location.hash.startsWith('#trip=')) openLink(location.hash); });
+  return { open, quickSave, pasteLink };
+})();

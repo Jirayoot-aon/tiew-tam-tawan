@@ -251,7 +251,7 @@ async function updateCount() {
   $('#pinCount').textContent = n ? `· ${n} ที่` : '';
   $('#hello').classList.toggle('hidden', n > 0 || !sheet.classList.contains('hidden'));
   const t = activeTrip.get() ? await dbGet('trips', activeTrip.get()) : null;
-  $('#tripNow').textContent = t ? `✈️ ${t.name}` : '';
+  $('#tripNow').textContent = t ? `✈️ ${t.name} · แพลน ›` : '';
   $('#tripNow').classList.toggle('hidden', !t);
 }
 
@@ -291,7 +291,7 @@ function setPending(list) {
 }
 
 async function createPin(lat, lng, knownName, opts = {}) {
-  const pin = { id: uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: activeTrip.get() };
+  const pin = { id: uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: opts.tripId ?? activeTrip.get() };
   toast('<span class="spin">🌏</span> กำลังดูว่าที่นี่คือที่ไหน...', 0);
   try { Object.assign(pin, await reverseGeocode(lat, lng)); } catch { /* offline: keep defaults */ }
   if (knownName) pin.name = knownName; // pinned from a map icon / search: keep the place's own name
@@ -571,7 +571,7 @@ async function photonSearch(q) {
     const where = [p.district || p.locality, p.city || p.county, p.state, p.country].filter(Boolean);
     const e = p.extent; // [minLon, maxLat, maxLon, minLat]
     return {
-      name: p.name || where[0] || q, local: '', lat, lng, cc: (p.countrycode || '').toUpperCase(),
+      name: p.name || where[0] || q, local: '', lat, lng, city: p.city || p.county || p.state || '', cc: (p.countrycode || '').toUpperCase(),
       icon: RES_IC[p.osm_value] || '📍',
       sub: [KIND_TH[p.osm_value] || '', [...new Set(where)].slice(0, 3).join(', ')].filter(Boolean).join(' · '),
       box: e ? [e[3], e[1], e[0], e[2]] : null, zoomOut: ZOOM_OUT_TYPES.includes(p.osm_value) || ZOOM_OUT_TYPES.includes(p.type),
@@ -589,7 +589,7 @@ async function nominatimSearch(q, isStale) {
     const name = n['name:th'] || n['name:en'] || r.name || r.display_name.split(',')[0];
     const where = [a.suburb || a.city_district, a.city || a.town || a.village || a.county, a.state, a.country].filter(Boolean);
     return {
-      name, local: r.name && r.name !== name ? r.name : '', lat: +r.lat, lng: +r.lon, cc: (a.country_code || '').toUpperCase(),
+      name, local: r.name && r.name !== name ? r.name : '', lat: +r.lat, lng: +r.lon, city: a.city || a.town || a.village || a.county || a.state || '', cc: (a.country_code || '').toUpperCase(),
       icon: RES_IC[r.type] || RES_IC[r.category] || '📍',
       sub: [KIND_TH[r.type] || '', [...new Set(where)].slice(0, 3).join(', ')].filter(Boolean).join(' · '),
       box: r.boundingbox, zoomOut: ZOOM_OUT_TYPES.includes(r.type) || r.addresstype === 'city',
@@ -721,6 +721,7 @@ function showSearchPlace(r) {
     <div class="pop-meta">${esc(r.sub)}</div>
     <div class="row">
       <button class="chip" data-sp-pin style="background:var(--sun)">📍 ปักหมุด${nPend ? ` + ใส่ ${nPend} รูป` : ''}</button>
+      <button class="chip" data-sp-plan>⭐ เก็บเข้าแพลน</button>
       <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(r.local || r.name)}/@${r.lat},${r.lng},17z">⭐ ดาว/รีวิว</a>
       <a class="chip" target="_blank" rel="noopener" href="${gmapsDir(r.lat, r.lng, 'transit')}">🧭 ไปยังไง</a>
     </div>`;
@@ -731,6 +732,7 @@ function showSearchPlace(r) {
   searchMarker = new maplibregl.Marker({ element: mk, anchor: 'bottom' }).setLngLat([r.lng, r.lat]).setPopup(popup).addTo(map);
   popup.on('close', () => { /* keep the 📌 so it can be tapped again */ });
   searchMarker.togglePopup();
+  el.querySelector('[data-sp-plan]').addEventListener('click', () => Plan.quickSave(r));
   el.querySelector('[data-sp-pin]').addEventListener('click', async () => {
     searchMarker?.remove(); searchMarker = null;
     $('#q').value = '';
@@ -905,7 +907,7 @@ async function openPin(id) {
 }
 
 body.addEventListener('click', async (e) => {
-  const btn = e.target.closest('[data-act],[data-cat],[data-photo],[data-fly],[data-pin],[data-say],[data-big],[data-delexp],[data-route],[data-renametrip],[data-deltrip],[data-usetrip]');
+  const btn = e.target.closest('[data-act],[data-cat],[data-photo],[data-fly],[data-pin],[data-say],[data-big],[data-delexp],[data-route],[data-renametrip],[data-deltrip],[data-usetrip],[data-plan]');
   if (!btn) return;
   if (btn.dataset.cat) return selectCat(btn.dataset.cat);
   if (btn.dataset.photo) return openViewer(+btn.dataset.photo);
@@ -918,7 +920,9 @@ body.addEventListener('click', async (e) => {
   if (btn.dataset.renametrip) return renameTrip(btn.dataset.renametrip);
   if (btn.dataset.deltrip) return deleteTrip(btn.dataset.deltrip);
   if (btn.dataset.usetrip) { activeTrip.set(btn.dataset.usetrip); updateCount(); toast('หมุดใหม่จะเข้าทริปนี้ ✓'); return openList(); }
+  if (btn.dataset.plan) return Plan.open(btn.dataset.plan);
   const act = btn.dataset.act;
+  if (act === 'pasteTrip') Plan.pasteLink();
   if (act === 'close') closeSheet();
   if (act === 'delete') deletePin();
   if (act === 'addExp') addExpense();
@@ -927,7 +931,7 @@ body.addEventListener('click', async (e) => {
   if (act === 'ghostHere') Game.checkIn();
   if (act === 'phrases') openPhrases(current.pin ? langFor(current.pin.cc) : null, current.pin?.id);
   if (act === 'back') { if (current?.backPin) openPin(current.backPin); else openList(); }
-  if (act === 'newTrip') { if (await newTrip()) openList(); }
+  if (act === 'newTrip') { const id = await newTrip(); if (id) Plan.open(id); }
   if (act === 'export') exportAll();
   if (act === 'import') $('#importFile').click();
 });
@@ -1593,7 +1597,7 @@ async function renameTrip(id) {
 }
 async function deleteTrip(id) {
   const t = await dbGet('trips', id);
-  if (!confirm(`ลบทริป “${t.name}”? (หมุด รูป และค่าใช้จ่ายยังอยู่ แค่ไม่ได้จัดเป็นทริปแล้ว)`)) return;
+  if (!confirm(`ลบทริป “${t.name}”? (แพลน การจอง งบ และเช็คลิสต์ของทริปนี้จะหายไป ส่วนหมุด รูป และค่าใช้จ่ายในหมุดยังอยู่)`)) return;
   for (const p of await dbAll('pins')) if (p.tripId === id) { p.tripId = ''; await dbPut('pins', p); }
   await dbDel('trips', id);
   if (activeTrip.get() === id) activeTrip.set('');
@@ -1630,6 +1634,7 @@ $('#routeChip').addEventListener('click', clearRoute);
 
 /* ---------------- trip book (all pins, grouped by trip) + backup ---------------- */
 $('#btnList').addEventListener('click', openList);
+$('#tripNow').addEventListener('click', () => Plan.open(activeTrip.get()));
 $('#btnGame').addEventListener('click', () => { stopSpin(); Game.open(); });
 async function openList() {
   stopSpin();
@@ -1673,6 +1678,7 @@ async function openList() {
         ${t ? `<button class="icon sm" data-renametrip="${t.id}" aria-label="แก้ชื่อทริป">✏️</button>` : ''}
       </div>
       <div class="trip-money">${moneyOf(ps)}</div>
+      ${t ? `<button class="primary pl-open" data-plan="${t.id}">🧳 เปิดแพลนทริป</button>` : ''}
       <div class="row">
         ${ps.length ? `<button class="chip" data-route="${t ? t.id : ''}">🗺️ ดูเส้นทางบนลูกโลก</button>` : ''}
         ${t && !isActive ? `<button class="chip" data-usetrip="${t.id}">📍 ปักหมุดใหม่เข้าทริปนี้</button>` : ''}
@@ -1694,6 +1700,7 @@ async function openList() {
       <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
     <div class="row" style="margin:10px 0 12px">
       <button class="primary" data-act="newTrip">✈️ เริ่มทริปใหม่</button>
+      <button class="ghost" data-act="pasteTrip">📥 วางลิงก์ทริปจากเพื่อน</button>
       <button class="ghost" data-act="phrases">🗣️ ประโยคภาษาต่างๆ</button>
     </div>
     ${cards.join('') || '<p class="muted">ยังไม่มีหมุด — กด 📍 ปักหมุดที่ฉันอยู่ ได้เลย</p>'}

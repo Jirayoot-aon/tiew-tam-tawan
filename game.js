@@ -699,5 +699,6 @@ const Game = (() => {
     save();
   }
 
-  return { open, checkIn, exportData: () => S, importData, tripStar: (id) => !!S.tripWins[id]?.[2] };
+  return { open, checkIn, exportData: () => S, importData, tripStar: (id) => !!S.tripWins[id]?.[2],
+    partnerArt: () => (S.partner && S.mons[S.partner] ? art(S.partner, stageOf(S.partner, S.mons[S.partner].xp)) : '') };
 })();

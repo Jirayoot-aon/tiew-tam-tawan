@@ -137,6 +137,9 @@ const PLACE_KIND = {
   fuel: ['⛽', '#5b6bff', 1], hospital: ['🏥', '#e53935', 1], pharmacy: ['💊', '#e53935', 1], clinic: ['🏥', '#e53935', 2],
   bank: ['💰', '#c99a00', 2], atm: ['💰', '#c99a00', 2], post: ['📮', '#64748b', 4], police: ['👮', '#334155', 3],
   railway: ['🚉', '#0ea5e9', 1], bus: ['🚌', '#0ea5e9', 4], ferry_terminal: ['⛴️', '#0ea5e9', 2], laundry: ['🧺', '#64748b', 5],
+  // kinds that only come from the extra shop data (shops-worker.js)
+  spa: ['💆', '#d65db1', 3], beauty: ['💇', '#d65db1', 4], gym: ['🏋️', '#ff8a3d', 4], fun: ['🎭', '#d65db1', 2], pet: ['🐾', '#b0703a', 5],
+  garage: ['🔧', '#64748b', 5], school: ['🏫', '#64748b', 5], service: ['🏢', '#94a3b8', 6],
 };
 const PLACE_HIDE = ['office', 'parking', 'veterinary', 'pitch', 'toll_booth', 'cemetery', 'school', 'college', 'library', 'town_hall', 'golf', 'stadium', 'information', 'entrance', 'bicycle', 'car', 'campsite', 'swimming', 'fitness_centre'];
 const KIND_KEYS = Object.keys(PLACE_KIND);
@@ -189,31 +192,103 @@ function addPlacesLayer() {
       'text-halo-color': '#ffffff', 'text-halo-width': 1.8,
     },
   }, map.getLayer('poi_transit') ? 'poi_transit' : undefined);
+  try { addShopsLayer(); } catch { /* keep the plain places */ }
 }
 
-map.on('mouseenter', 'places', () => { map.getCanvas().style.cursor = 'pointer'; });
-map.on('mouseleave', 'places', () => { map.getCanvas().style.cursor = ''; });
+// Street level: OpenStreetMap + Overture places merged into one layer. Until its tiles arrive (or if they
+// can't be loaded) the plain 'places' layer stays on.
+const SHOPS_ZOOM = 15;
+Shops.init({ kinds: Object.fromEntries(Object.entries(PLACE_KIND).map(([k, v]) => [k, v[2]])), hide: PLACE_HIDE, labels: POI_TH });
+function addShopsLayer() {
+  if (map.getLayer('shops')) return;
+  map.addSource('shops', { type: 'vector', tiles: ['shops://{z}/{x}/{y}'], minzoom: 14, maxzoom: 14,
+    attribution: '<a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener">© Overture Maps Foundation</a>' });
+  map.addLayer({
+    id: 'shops', type: 'symbol', source: 'shops', 'source-layer': 'shops', minzoom: SHOPS_ZOOM,
+    filter: ['<=', ['get', 'm'], ['zoom']],
+    layout: {
+      'icon-image': ['concat', 'pk-', ['get', 'k']],
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.68, 16, 0.8, 18, 0.95],
+      'text-field': ['get', 'n'], 'text-font': ['Noto Sans Bold'],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 15, 11, 17, 13],
+      'text-anchor': 'top', 'text-offset': [0, 1.05], 'text-max-width': 8, 'text-optional': true,
+      'symbol-sort-key': ['get', 'c'], 'icon-padding': 1, 'text-padding': 1,
+    },
+    paint: {
+      'text-color': ['match', ['get', 'k'], ...Object.entries(PLACE_KIND).flatMap(([k, v]) => [k, v[1]]), '#334155'],
+      'text-halo-color': '#ffffff', 'text-halo-width': 1.8,
+    },
+  }, 'places');
+  // small dots for the places whose icon doesn't fit, so nothing silently disappears
+  map.addLayer({
+    id: 'shops-dot', type: 'circle', source: 'shops', 'source-layer': 'shops', minzoom: SHOPS_ZOOM,
+    filter: ['<=', ['get', 'm'], ['+', ['zoom'], 1]],
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 15, 2.6, 17, 4.5, 19, 6],
+      'circle-color': ['match', ['get', 'k'], ...Object.entries(PLACE_KIND).flatMap(([k, v]) => [k, v[1]]), '#94a3b8'],
+      'circle-stroke-color': '#2b2140', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 0.8, 18, 1.5],
+    },
+  }, 'shops');
+  let plainOn = true;
+  const sync = () => {
+    if (!map.getLayer('shops')) return;
+    const on = !(map.getZoom() >= SHOPS_ZOOM && map.isSourceLoaded('shops') && map.querySourceFeatures('shops', { sourceLayer: 'shops' }).length);
+    if (on !== plainOn) { plainOn = on; map.setLayerZoomRange('places', 14, on ? 24 : SHOPS_ZOOM); }
+  };
+  map.on('sourcedata', (e) => { if (e.sourceId === 'shops' && e.isSourceLoaded) sync(); });
+  map.on('idle', sync);
+}
+
+for (const id of ['places', 'shops']) {
+  map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; });
+}
 map.on('click', 'places', (e) => {
   const f = e.features?.[0];
-  if (!f) return;
+  if (!f || map.queryRenderedFeatures(e.point, { layers: ['shops'].filter((l) => map.getLayer(l)) }).length) return;
   const p = f.properties;
   const [lng, lat] = f.geometry.coordinates;
   const name = p['name:th'] || p['name:en'] || p.name_en || p.name;
-  const local = p.name && p.name !== name ? p.name : '';
-  const kind = POI_TH[p.subclass] || POI_TH[p.class] || '';
+  placePopup({ name, local: p.name && p.name !== name ? p.name : '', kind: POI_TH[p.subclass] || POI_TH[p.class] || '', lat, lng });
+});
+map.on('click', async (e) => {
+  if (!map.getLayer('shops') || map.getZoom() < SHOPS_ZOOM) return;
+  let f = map.queryRenderedFeatures(e.point, { layers: ['shops'] })[0];
+  if (!f) { // a dot is smaller than a finger: take the closest one around the tap
+    const { x, y } = e.point, off = (q) => { const p = map.project(q.geometry.coordinates); return Math.hypot(p.x - x, p.y - y); };
+    f = map.queryRenderedFeatures([[x - 14, y - 14], [x + 14, y + 14]], { layers: ['shops-dot'] }).sort((a, b) => off(a) - off(b))[0];
+  }
+  if (!f) return;
+  const [lng, lat] = f.geometry.coordinates;
+  let s = { n: f.properties.n, k: f.properties.k, lat, lng };
+  try { s = await Shops.detail(f.properties.r); } catch { /* name and position are enough */ }
+  placePopup(shopPlace(s));
+});
+// a place from Shops → the shape used by search results and popups
+const shopPlace = (s) => ({
+  name: s.n, local: s.alt || '', lat: s.lat, lng: s.lng, kind: s.s || '', icon: PLACE_KIND[s.k]?.[0] || '📍', city: s.city || '', cc: s.cc || '',
+  addr: [s.a, s.city].filter(Boolean).join(', '), phone: s.t || '', web: /^https?:\/\//i.test(s.w || '') ? s.w : '', dist: s.dist,
+  sub: [s.s, [s.a, s.city].filter(Boolean).join(', ')].filter(Boolean).join(' · '),
+});
+function placePopup(r) {
+  const { name, local, kind, lat, lng } = r;
   const d = here ? distM(here.lat, here.lng, lat, lng) : null;
   const el = document.createElement('div');
   el.className = 'pop';
   el.innerHTML = `<div class="pop-nm">${esc(name)}</div>${local ? `<div class="pop-alt">${esc(local)}</div>` : ''}
-    <div class="pop-meta">${esc([kind, d != null ? `${fmtDist(d)} · ${travelHint(d)}` : ''].filter(Boolean).join(' · '))}</div>
+    <div class="pop-meta">${esc([kind, d != null ? `${fmtDist(d)} · ${travelHint(d)}` : ''].filter(Boolean).join(' · '))}${r.addr ? `<br>${esc(r.addr)}` : ''}</div>
     <div class="row">
       <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(local || name)}/@${lat},${lng},18z">⭐ ดาว/รีวิว</a>
       <a class="chip" target="_blank" rel="noopener" href="${gmapsDir(lat, lng, d != null && d < 2500 ? 'walking' : 'transit')}">🧭 ไปยังไง</a>
       <button class="chip" data-pop-pin>📍 ปัก</button>
+      <button class="chip" data-pop-plan>⭐ เก็บเข้าแพลน</button>
+      ${r.phone ? `<a class="chip" href="tel:${esc(r.phone.replace(/[^\d+]/g, ''))}">📞 โทร</a>` : ''}
+      ${r.web ? `<a class="chip" target="_blank" rel="noopener noreferrer" href="${esc(r.web)}">🌐 เว็บ/เพจ</a>` : ''}
     </div>`;
   const popup = new maplibregl.Popup({ offset: 14, maxWidth: '260px' }).setLngLat([lng, lat]).setDOMContent(el).addTo(map);
   el.querySelector('[data-pop-pin]').addEventListener('click', () => { popup.remove(); createPin(lat, lng, name); });
-});
+  el.querySelector('[data-pop-plan]').addEventListener('click', () => { popup.remove(); Plan.quickSave({ icon: '📍', sub: kind, ...r }); });
+}
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
 // Location button: follows you as you move (tap again to stop), and opens the "around me" panel.
 const geo = new maplibregl.GeolocateControl({
@@ -313,15 +388,23 @@ async function createPin(lat, lng, knownName, opts = {}) {
 const QUICK_NAMES = [['🍜', 'ร้านอาหาร'], ['☕', 'คาเฟ่'], ['🛏️', 'ที่พัก'], ['📸', 'จุดถ่ายรูป'], ['🌄', 'จุดชมวิว'],
   ['🛍️', 'ร้านค้า'], ['🧺', 'ตลาด'], ['⛽', 'จุดแวะพัก'], ['🏠', 'บ้านเพื่อน']];
 async function nearNames(lat, lng) {
-  const j = await fetchJSON(`https://photon.komoot.io/reverse?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}&limit=25&radius=0.3&lang=default`, undefined, 8000);
+  const [sh, ph] = await Promise.allSettled([Shops.near(lat, lng, 300),
+    fetchJSON(`https://photon.komoot.io/reverse?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}&limit=25&radius=0.3&lang=default`, undefined, 8000)]);
+  if (sh.status === 'rejected' && ph.status === 'rejected') throw ph.reason;
   const seen = new Set(), out = [];
-  for (const f of j.features || []) {
+  for (const s of sh.value || []) {
+    if (seen.has(s.n)) continue;
+    seen.add(s.n);
+    if (s.alt) seen.add(s.alt);
+    out.push({ name: s.n, lat: s.lat, lng: s.lng, icon: PLACE_KIND[s.k]?.[0] || '📍', kind: s.s, d: s.dist });
+  }
+  for (const f of ph.value?.features || []) {
     const p = f.properties, [x, y] = f.geometry.coordinates, nm = (p.name || '').trim();
     if (!nm || ['highway', 'place', 'boundary', 'landuse', 'railway'].includes(p.osm_key) || seen.has(nm)) continue;
     seen.add(nm);
     out.push({ name: nm, lat: y, lng: x, icon: RES_IC[p.osm_value] || '📍', kind: KIND_TH[p.osm_value] || '', d: distM(lat, lng, y, x) });
   }
-  return out.sort((a, b) => a.d - b.d).slice(0, 12);
+  return out.sort((a, b) => a.d - b.d).slice(0, 25);
 }
 /* Text shared or copied from Google Maps: "Shop name\naddress\nhttps://maps.app.goo.gl/…" or a long link.
    Long links carry the position; short links can't be opened from here, so only the name is used. */
@@ -609,6 +692,18 @@ const RES_IC = { restaurant: '🍜', fast_food: '🍔', cafe: '☕', hotel: '�
   place_of_worship: '🛕', temple: '🛕', park: '🌳', viewpoint: '🌄', station: '🚉', mall: '🛍️', marketplace: '🧺', city: '🏙️', town: '🏘️',
   village: '🏡', administrative: '🗺️', aerodrome: '✈️', beach: '🏖️', peak: '⛰️', island: '🏝️', zoo: '🦒', aquarium: '🐠' };
 
+// Shops by name around the part of the map on screen (or around us when zoomed out)
+async function shopHits(q, deep) {
+  const c = map.getCenter(), at = map.getZoom() >= 11 ? c : here;
+  try { return (await Shops.search(q, (at || c).lat, (at || c).lng, at ? (deep ? 2 : 1) : 0)).map(shopPlace); } catch { return []; }
+}
+// Nearby shops first, unless the text is the name of a city/country
+function withShops(shops, places, n = 5) {
+  if (!shops.length) return places;
+  const fresh = shops.filter((s) => !places.some((p) => distM(s.lat, s.lng, p.lat, p.lng) < 60 && (p.name === s.name || p.name === s.local))).slice(0, n)
+    .map((s) => ({ ...s, sub: [s.dist != null ? `ห่าง ${fmtDist(s.dist)}` : '', s.sub].filter(Boolean).join(' · '), planSub: s.sub }));
+  return places[0]?.zoomOut ? [...places, ...fresh] : [...fresh, ...places];
+}
 async function ownPinHits(q) {
   const s = q.trim().toLowerCase();
   if (!s) return [];
@@ -666,10 +761,14 @@ $('#q').addEventListener('input', async (e) => {
   renderResults(pins, [], quiet ? 'done' : 'loading', q);
   if (quiet) return;
   typeTimer = setTimeout(async () => {
-    try {
-      const places = await photonSearch(q.trim());
-      if (seq === searchSeq) renderResults(pins, places, 'typing', q);
-    } catch { if (seq === searchSeq) renderResults(pins, [], 'typing', q); }
+    const shops = shopHits(q.trim()), far = photonSearch(q.trim()).catch(() => []);
+    const first = await Promise.race([far, new Promise((r) => { setTimeout(r, 2500, []); })]); // don't let one slow source hold up the other
+    const quick = await Promise.race([shops, new Promise((r) => { setTimeout(r, 300, null); })]);
+    if (seq !== searchSeq) return;
+    renderResults(pins, withShops(quick || [], first), quick ? 'typing' : 'loading', q);
+    if (quick) return;
+    const all = withShops(await shops, await far);
+    if (seq === searchSeq) renderResults(pins, all, 'typing', q);
   }, 350);
 });
 $('#q').addEventListener('focus', () => { stopSpin(); if ($('#q').value.trim() && results.innerHTML) results.classList.remove('hidden'); });
@@ -684,9 +783,9 @@ $('#searchForm').addEventListener('submit', async (e) => {
   if (co) { renderResults(pins, [], 'done', q); showSearchPlace(searchHits[0]); results.classList.add('hidden'); $('#q').blur(); return; }
   if (isShortLink(q)) { renderResults(pins, [], 'done', q); return; }
   renderResults(pins, [], 'loading', q);
-  const [nomi, pho] = await Promise.allSettled([nominatimSearch(q, () => seq !== searchSeq), photonSearch(q)]);
+  const [nomi, pho, shops] = await Promise.allSettled([nominatimSearch(q, () => seq !== searchSeq), photonSearch(q), shopHits(q, true)]);
   if (seq !== searchSeq) return;
-  const places = mergePlaces(nomi.value || [], pho.value || []);
+  const places = withShops(shops.value || [], mergePlaces(nomi.value || [], pho.value || []), 8);
   renderResults(pins, places, nomi.status === 'rejected' && pho.status === 'rejected' ? 'error' : 'done', q);
 });
 document.addEventListener('click', (e) => {
@@ -1262,10 +1361,25 @@ function extraInfo(cat, type, t) {
   return out.filter(Boolean).join(' · ');
 }
 
+const CAT_KINDS = { // which map kinds belong to each tab (toilets and stations only exist in OpenStreetMap)
+  sights: ['attraction', 'museum', 'castle', 'zoo', 'aquarium', 'viewpoint'], food: ['restaurant', 'fast_food', 'food_court'],
+  cafe: ['cafe', 'bakery', 'ice_cream'], hotel: ['lodging', 'hotel'], mart: ['convenience', 'grocery', 'supermarket'], market: ['marketplace'],
+  fuel: ['fuel'], money: ['bank', 'atm'], health: ['pharmacy', 'hospital', 'clinic'],
+};
 async function fetchNearby(pin, cat) {
   const key = `${pin.id}:${cat}`;
   if (nearbyCache.has(key)) return nearbyCache.get(key);
   const c = CATS[cat];
+  let shops = [];
+  if (CAT_KINDS[cat]) {
+    try {
+      shops = (await Shops.near(pin.lat, pin.lng, Math.min(2500, c.box * 111000), CAT_KINDS[cat], cat === 'sights' ? 60 : 40)).map((s) => ({
+        id: s.id, lat: s.lat, lng: s.lng, name: s.n, alt: s.alt || '', famous: false, type: '', named: true, kind: s.s, cuisine: '', extra: '', dist: s.dist, q: s.q }));
+    } catch { /* fall through to OpenStreetMap search */ }
+    // closest first, but let well-confirmed places pass the doubtful ones
+    shops.sort((a, b) => (a.dist / 1000 - a.q / 200) - (b.dist / 1000 - b.q / 200));
+    if (shops.length >= 12 && cat !== 'sights') { const top = shops.slice(0, 30); nearbyCache.set(key, top); return top; }
+  }
   const d = c.box, dLng = d / Math.max(0.2, Math.cos((pin.lat * Math.PI) / 180));
   const viewbox = [pin.lng - dLng, pin.lat + d, pin.lng + dLng, pin.lat - d].join(',');
   const results = [];
@@ -1275,7 +1389,7 @@ async function fetchNearby(pin, cat) {
     try { results.push(...(await nominatim({ q: `[${ph}]`, viewbox }, isStale))); } catch { failures++; }
     if (isStale()) throw new Error('stale');
   }
-  if (failures === c.phrases.length) throw new Error('all searches failed');
+  if (failures === c.phrases.length && !shops.length) throw new Error('all searches failed');
   const seen = new Set();
   const list = results.map((e) => {
     const t = e.extratags || {}, n = e.namedetails || {};
@@ -1303,7 +1417,9 @@ async function fetchNearby(pin, cat) {
     + (cat === 'transit' && ['station', 'halt'].includes(p.type) ? 0.4 : 0) // trains before bus stops
     - p.dist / 3000;
   list.sort((x, y) => score(y) - score(x));
-  const top = list.slice(0, 30);
+  // the extra shops fill up what OpenStreetMap doesn't have
+  const extra = shops.filter((s) => !list.some((p) => distM(s.lat, s.lng, p.lat, p.lng) < 80 && [p.name, p.alt].some((n) => n && (n === s.name || n === s.alt))));
+  const top = (cat === 'sights' ? [...list.slice(0, 20), ...extra] : [...list, ...extra].sort((x, y) => x.dist - y.dist)).slice(0, 30);
   nearbyCache.set(key, top);
   return top;
 }
@@ -1831,7 +1947,7 @@ function addVisitedLayers() {
     paint: { 'line-color': '#c2185b', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1, 14, 2.5], 'line-dasharray': [2, 1.5] } }, firstLabel);
 }
 map.on('click', 'visited-fill', (e) => {
-  if (map.queryRenderedFeatures(e.point, { layers: ['places'].filter((l) => map.getLayer(l)) }).length) return; // a shop icon wins
+  if (map.queryRenderedFeatures(e.point, { layers: ['places', 'shops', 'shops-dot'].filter((l) => map.getLayer(l)) }).length) return; // a shop icon wins
   const f = e.features?.[0];
   if (!f) return;
   new maplibregl.Popup({ offset: 6, closeButton: false }).setLngLat(e.lngLat)

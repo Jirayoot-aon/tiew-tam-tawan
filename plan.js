@@ -646,16 +646,16 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (seq !== searchSeq2) return;
     showHits(q, own, 'loading');
     const go = async () => {
-      const [a, b] = await Promise.allSettled([deep ? nominatimSearch(q, () => seq !== searchSeq2) : [], photonSearch(q)]);
+      const [a, b, s] = await Promise.allSettled([deep ? nominatimSearch(q, () => seq !== searchSeq2) : [], photonSearch(q), shopHits(q, deep)]);
       if (seq !== searchSeq2) return;
-      showHits(q, [...own, ...mergePlaces(a.value || [], b.value || [])]);
+      showHits(q, [...own, ...withShops(s.value || [], mergePlaces(a.value || [], b.value || []))]);
       if (b.status === 'rejected' && !(a.value || []).length) toast('ค้นไม่ได้ (เน็ตไม่ดี?) เพิ่มแค่ชื่อไว้ก่อนได้', 3000);
     };
     if (deep) go(); else typing = setTimeout(go, 350);
   }
   const deepSearch = () => find(true);
   modalEl.addEventListener('input', (e) => { if (e.target.id === 'plQ') find(false); });
-  const toPlace = (h, day) => ({ id: uid(), name: h.name, lat: h.nameOnly ? null : h.lat, lng: h.nameOnly ? null : h.lng, cc: h.cc || '', city: h.city || '', sub: h.nameOnly ? '' : h.sub.replace(/^หมุดของเรา · /, ''), icon: h.nameOnly ? '📍' : h.icon, day, time: '', note: '' });
+  const toPlace = (h, day) => ({ id: uid(), name: h.name, lat: h.nameOnly ? null : h.lat, lng: h.nameOnly ? null : h.lng, cc: h.cc || '', city: h.city || '', sub: h.nameOnly ? '' : (h.planSub ?? h.sub).replace(/^หมุดของเรา · /, ''), icon: h.nameOnly ? '📍' : h.icon, day, time: '', note: '' });
 
   // from the search box on the main map
   async function quickSave(r) {

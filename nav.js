@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 17;
+const APP_VER = 18;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -36,6 +36,41 @@ const Updates = (() => {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { hiddenAt = Date.now(); check(); } });
   check();
   return { check };
+})();
+
+/* ---------------- short guide: what to do first ---------------- */
+const Help = (() => {
+  const step = (n, c, title, text, act) => `<div class="card hp" style="--c:${c}"><span class="hp-n">${n}</span><div><b>${title}</b><ol>${text.map((t) => `<li>${t}</li>`).join('')}</ol>${act}</div></div>`;
+  const key = (ic, t) => `<div><span>${ic}</span>${t}</div>`;
+  function open() {
+    stopSpin();
+    closeSheet();
+    current = { pin: null, photos: [], urls: [] };
+    body.innerHTML = `
+      <div class="head"><div class="ttl"><div class="big">📖 เริ่มใช้ยังไง</div><div class="sub">แค่ 3 ขั้น ไม่ต้องทำครบก็ได้</div></div>
+        <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
+      ${step(1, '#8fd3ff', 'ก่อนไป: วางแผน', ['ตั้งชื่อทริป แล้วกด 🗓️ ใส่วันไป–กลับ', 'แตะ ⭐ ที่เก็บไว้ ค้นที่ที่อยากไป', 'แตะชื่อที่นั้น เลือกว่าจะไปวันไหน'], '<button class="primary" data-act="newTrip">✈️ เริ่มทริปแรก</button>')}
+      ${step(2, '#ffd84d', 'ถึงแล้ว: ปักหมุด', ['กดปุ่มแดง 📍 ปักหมุดที่ฉันอยู่', 'แตะเลือกชื่อร้าน หรือพิมพ์เอง', 'ใส่รูป และจดเงินที่จ่าย'], '<button class="primary" data-h="pin">📍 ลองปักหมุดตรงนี้</button>')}
+      ${step(3, '#7be0b5', 'กลับมา: ดูย้อนหลัง', ['กด 📚 ดูรูป เส้นทาง และเงินที่ใช้', 'กดสำรองข้อมูลเก็บไว้ เพราะรูปอยู่ในมือถือเครื่องนี้เท่านั้น'], '<button class="ghost" data-h="list">📚 เปิดสมุดทริป</button>')}
+      <h3>🔎 อยากหาร้าน</h3>
+      <p class="hp-p">พิมพ์ชื่อในช่องค้นหา หรือซูมแผนที่เข้าไปใกล้ๆ แล้ว<b>แตะร้าน</b> จะมีปุ่มไปยังไง ดูรีวิว และปักหมุด</p>
+      <h3>🔘 ปุ่มบนหน้าจอ</h3>
+      <div class="card hp-keys">${key('📚', 'สมุดทริป แพลน และสำรองข้อมูล')}${key('🎯', 'ปักหมุดที่อื่น โดยเลื่อนแผนที่ไปหา')}${key('🎮', 'เกมจับภูตตามที่เที่ยว')}${key('📷', 'ปักหมุดจากรูปเก่า')}${key('🎨', 'สลับแผนที่ แบบ Google / การ์ตูน')}${key('<b class="hp-g">G</b>', 'เปิดตรงนี้ใน Google Maps')}${key('❓', 'เปิดคู่มือนี้อีกครั้ง')}</div>`;
+    showSheet();
+  }
+  document.addEventListener('click', (e) => {
+    const h = e.target.closest?.('[data-h]')?.dataset.h;
+    if (h === 'pin') { closeSheet(); $('#btnPinHere').click(); }
+    if (h === 'list') openList();
+  });
+  function button() {
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = 'btnHelp'; b.textContent = '❓';
+    b.title = b.ariaLabel = 'วิธีใช้';
+    b.addEventListener('click', open);
+    return b;
+  }
+  return { open, button };
 })();
 
 /* ---------------- map look: 'google' (clean) or 'cartoon' ---------------- */
@@ -116,7 +151,7 @@ const Look = (() => {
     const c = map.getCenter();
     window.open(`https://www.google.com/maps/@${c.lat.toFixed(6)},${c.lng.toFixed(6)},${Math.min(20, map.getZoom() + 1).toFixed(1)}z`, '_blank', 'noopener');
   });
-  map.addControl({ onAdd: () => { const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group'; d.append(btn, g); return d; }, onRemove() {} }, 'top-right');
+  map.addControl({ onAdd: () => { const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group'; d.append(btn, g, Help.button()); return d; }, onRemove() {} }, 'top-right');
   map.on('style.load', apply); // after app.js has added its layers
   if (map.getLayer('water')) apply();
   return { get: () => look };
@@ -225,15 +260,15 @@ const Nav = (() => {
   if (localStorage.getItem('seen-ver') === String(APP_VER)) return;
   const n = document.createElement('div');
   n.id = 'news';
-  n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
-    <ul><li>🗺️ แผนที่หน้าตาแบบ Google (กด 🎨 กลับเป็นการ์ตูนได้)</li><li>🏪 ร้านและสถานที่เยอะขึ้นหลายเท่า</li>
-    <li>🧭 กดร้าน → ไปยังไง เห็นเส้นทางในแอปเลย</li><li>🧳 แพลนทริป อยู่ใน 📚 สมุดทริป</li></ul>
-    <div class="row"><button class="primary" data-n="near">🏪 ดูร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
+  n.innerHTML = `<b>👋 งงว่าเริ่มตรงไหน?</b>
+    <ul><li>มีคู่มือสั้นๆ แล้ว แค่ 3 ขั้น มีปุ่มพาทำด้วย</li><li>เปิดดูอีกทีได้ที่ปุ่ม ❓ มุมขวาบน</li></ul>
+    <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');
     if (!b) return;
     localStorage.setItem('seen-ver', APP_VER);
     n.remove();
+    if (b.dataset.n === 'help') return Help.open();
     if (b.dataset.n !== 'near') return;
     stopSpin();
     toast('<span class="spin">📡</span> กำลังหาตำแหน่ง...', 0);

@@ -355,7 +355,16 @@ a.chip { text-decoration: none; color: inherit; display: inline-block; }
 .trip .pinrow { box-shadow: none; }
 
 .maplibregl-ctrl-top-right { top: var(--safe-t); }
-#btnLook { font-size: 20px; }
+#btnLook, #btnHelp { font-size: 20px; }
+.hp { display: flex; gap: 12px; margin-top: 12px; background: color-mix(in srgb, var(--c) 28%, #fff); }
+.hp-n { flex: none; width: 38px; height: 38px; display: grid; place-items: center; border: var(--line); border-radius: 50%; background: var(--c); font-size: 20px; font-weight: 700; }
+.hp b { font-size: 17px; }
+.hp ol { margin: 4px 0 10px; padding-left: 20px; font-size: 15px; line-height: 1.55; }
+.hp-p { margin: 0; font-size: 15px; line-height: 1.55; }
+.hp-keys { display: grid; gap: 8px; font-size: 15px; }
+.hp-keys div { display: flex; align-items: center; gap: 10px; }
+.hp-keys span { flex: none; width: 30px; font-size: 20px; text-align: center; }
+.hp-g { font-family: Arial, sans-serif; color: #1a73e8; }
 #btnG b { font: 700 21px Arial, sans-serif; color: #1a73e8; }
 #updBar { position: fixed; z-index: 29; top: calc(10px + var(--safe-t)); left: 50%; transform: translateX(-50%); white-space: nowrap; background: var(--mint); border: var(--line); border-radius: 999px; box-shadow: var(--pop-s); padding: 9px 16px; font-weight: 700; }
 #zoomHint { position: fixed; z-index: 4; left: 50%; bottom: calc(108px + var(--safe-b)); transform: translateX(-50%); white-space: nowrap; background: var(--paper); border: var(--line); border-radius: 999px; box-shadow: var(--pop-s); padding: 6px 14px; font-weight: 700; font-size: 14px; }

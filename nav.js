@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 18;
+const APP_VER = 19;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -49,7 +49,7 @@ const Help = (() => {
     body.innerHTML = `
       <div class="head"><div class="ttl"><div class="big">📖 เริ่มใช้ยังไง</div><div class="sub">แค่ 3 ขั้น ไม่ต้องทำครบก็ได้</div></div>
         <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
-      ${step(1, '#8fd3ff', 'ก่อนไป: วางแผน', ['ตั้งชื่อทริป แล้วกด 🗓️ ใส่วันไป–กลับ', 'แตะ ⭐ ที่เก็บไว้ ค้นที่ที่อยากไป', 'แตะชื่อที่นั้น เลือกว่าจะไปวันไหน'], '<button class="primary" data-act="newTrip">✈️ เริ่มทริปแรก</button>')}
+      ${step(1, '#8fd3ff', 'ก่อนไป: วางแผน', ['ตั้งชื่อทริป แล้วกด 🗓️ ใส่วันไป–กลับ', 'แตะ ⭐ ที่เก็บไว้ ค้นที่ที่อยากไป', 'แตะชื่อที่นั้น เลือกว่าจะไปวันไหน', 'จองอะไรไว้แล้ว ใส่ใน 🎫 การจอง พร้อมราคา'], '<button class="primary" data-act="newTrip">✈️ เริ่มทริปแรก</button>')}
       ${step(2, '#ffd84d', 'ถึงแล้ว: ปักหมุด', ['กดปุ่มแดง 📍 ปักหมุดที่ฉันอยู่', 'แตะเลือกชื่อร้าน หรือพิมพ์เอง', 'ใส่รูป และจดเงินที่จ่าย'], '<button class="primary" data-h="pin">📍 ลองปักหมุดตรงนี้</button>')}
       ${step(3, '#7be0b5', 'กลับมา: ดูย้อนหลัง', ['กด 📚 ดูรูป เส้นทาง และเงินที่ใช้', 'กดสำรองข้อมูลเก็บไว้ เพราะรูปอยู่ในมือถือเครื่องนี้เท่านั้น'], '<button class="ghost" data-h="list">📚 เปิดสมุดทริป</button>')}
       <h3>🔎 อยากหาร้าน</h3>
@@ -260,8 +260,8 @@ const Nav = (() => {
   if (localStorage.getItem('seen-ver') === String(APP_VER)) return;
   const n = document.createElement('div');
   n.id = 'news';
-  n.innerHTML = `<b>👋 งงว่าเริ่มตรงไหน?</b>
-    <ul><li>มีคู่มือสั้นๆ แล้ว แค่ 3 ขั้น มีปุ่มพาทำด้วย</li><li>เปิดดูอีกทีได้ที่ปุ่ม ❓ มุมขวาบน</li></ul>
+  n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
+    <ul><li>🎫 ตั๋ว โรงแรม รถเช่า ติ๊กได้ว่าจ่ายแล้วหรือยัง</li><li>💰 แท็บงบ แยกยอดจ่ายแล้ว / ยังไม่จ่าย</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
     <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');

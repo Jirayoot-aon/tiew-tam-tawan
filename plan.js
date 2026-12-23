@@ -316,6 +316,8 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         <div class="row">${P.pins.length ? btn('route', '🗺️ ดูเส้นทางบนลูกโลก') : ''}${activeTrip.get() === trip.id ? '<span class="pl-tag on">✓ หมุดใหม่เข้าทริปนี้</span>' : btn('use', '📍 ให้หมุดใหม่เข้าทริปนี้')}</div></div>`}`;
   }
   const byWhen = (a, b) => `${a.date}${a.dep || ''}`.localeCompare(`${b.date}${b.dep || ''}`);
+  // paid or not is only about our own bookings: never shown on a shared plan
+  const paidTag = (b) => (P.ro || !(b.amount > 0 || b.paid) ? '' : `<i class="tag pl-paid ${b.paid ? 'yes' : ''}">${b.paid ? '✅ จ่ายแล้ว' : '⏳ ยังไม่จ่าย'}</i>`);
   function bookCard(b) {
     const price = b.amount > 0 ? fmtMoney(b.amount, b.currency) : '';
     const foot = [b.name, b.no, price].filter(Boolean).map(esc).join(' · ');
@@ -323,10 +325,10 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (b.type === 'flight' || b.type === 'train') {
       const len = b.type === 'flight' ? flightLen(b) : null, plus = b.date2 && b.date ? diff(b.date, b.date2) : 0;
       const side = (code, time, extra = '') => `<div><b>${esc(time || '--:--')}${extra}</b><small>${esc(code || '?')}${AIR[code] && b.type === 'flight' ? ` · ${AIR[code].name}` : ''}</small></div>`;
-      return wrap(`<div class="pl-bdate">${fmtW(b.date)}</div><div class="pl-leg">${side(b.from, b.dep)}<span class="pl-fly"><i>${BOOK[b.type].ic}</i>${len ? `<small>${fmtMin(len)}</small>` : ''}</span>${side(b.to, b.arr, plus > 0 ? `<sup>+${plus}</sup>` : '')}</div>${foot ? `<div class="pl-bfoot">${foot}</div>` : ''}`);
+      return wrap(`<div class="pl-bdate">${fmtW(b.date)}${paidTag(b)}</div><div class="pl-leg">${side(b.from, b.dep)}<span class="pl-fly"><i>${BOOK[b.type].ic}</i>${len ? `<small>${fmtMin(len)}</small>` : ''}</span>${side(b.to, b.arr, plus > 0 ? `<sup>+${plus}</sup>` : '')}</div>${foot ? `<div class="pl-bfoot">${foot}</div>` : ''}`);
     }
     const nights = b.date && b.date2 ? diff(b.date, b.date2) : 0;
-    return wrap(`<div class="pl-bdate">${fmtW(b.date)}${b.date2 ? ` → ${fmtW(b.date2)}` : ''}</div><div class="pl-bname"><b>${esc(b.name || BOOK[b.type].label)}</b>${nights > 0 ? `<i class="tag">${nights} ${b.type === 'stay' ? 'คืน' : 'วัน'}</i>` : ''}</div>${price ? `<div class="pl-bfoot">${esc(price)}</div>` : ''}`);
+    return wrap(`<div class="pl-bdate">${fmtW(b.date)}${b.date2 ? ` → ${fmtW(b.date2)}` : ''}${paidTag(b)}</div><div class="pl-bname"><b>${esc(b.name || BOOK[b.type].label)}</b>${nights > 0 ? `<i class="tag">${nights} ${b.type === 'stay' ? 'คืน' : 'วัน'}</i>` : ''}</div>${price ? `<div class="pl-bfoot">${esc(price)}</div>` : ''}`);
   }
 
   /* ---- places + days ---- */
@@ -394,21 +396,22 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   function spent() {
     const p = P.plan;
     return [
-      ...p.books.filter((b) => b.amount > 0).map((b) => ({ id: b.id, act: 'book', cat: BOOK[b.type].cat, name: b.name || (b.from ? `${b.from} – ${b.to}` : BOOK[b.type].label), amount: b.amount, currency: b.currency, thb: b.thb, day: dayOf(p, b.date) })),
+      ...p.books.filter((b) => b.amount > 0).map((b) => ({ id: b.id, act: 'book', cat: BOOK[b.type].cat, name: b.name || (b.from ? `${b.from} – ${b.to}` : BOOK[b.type].label), amount: b.amount, currency: b.currency, thb: b.thb, day: dayOf(p, b.date), due: !b.paid })),
       ...p.costs.map((c) => ({ ...c, act: 'cost', day: c.day <= nDays(p) ? c.day : 0 })),
       ...P.exp.map((x) => ({ id: x.pinId, act: 'pin', cat: x.cat, name: `${x.note || EXP_CATS[x.cat]?.[1] || ''} · ${P.pins.find((q) => q.id === x.pinId)?.name || ''}`, amount: x.amount, currency: x.currency, thb: x.thb, day: dayOf(p, localDay(x.created)) })),
     ];
   }
   function vMoney() {
     const { plan: p, ro } = P, items = spent(), n = nDays(p), sum = (l) => l.reduce((s, x) => s + (x.thb || 0), 0), tot = sum(items);
-    const left = p.budget - tot, byCat = Object.keys(EXP_CATS).map((k) => [k, items.filter((x) => (EXP_CATS[x.cat] ? x.cat : 'other') === k)]).filter(([, l]) => l.length).sort((a, b) => sum(b[1]) - sum(a[1]));
+    const due = sum(items.filter((x) => x.due)), left = p.budget - tot, byCat = Object.keys(EXP_CATS).map((k) => [k, items.filter((x) => (EXP_CATS[x.cat] ? x.cat : 'other') === k)]).filter(([, l]) => l.length).sort((a, b) => sum(b[1]) - sum(a[1]));
     const groups = P.by === 'cat' ? byCat.map(([k, l]) => [EXP_CATS[k][0], EXP_CATS[k][1], EXP_CATS[k][2], l])
       : Array.from({ length: n + 1 }, (_, d) => [d ? d : '✨', d ? `วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}` : 'นอกวันทริป / ไม่ระบุวัน', dayColor(d), items.filter((x) => (x.day || 0) === d)]).filter((g) => g[3].length);
-    const row = (x) => `<button class="pl-item" data-p="${x.act}" data-id="${esc(x.id)}"><span>${esc(x.name)}</span><b>${x.thb == null ? esc(fmtMoney(x.amount, x.currency)) : baht(x.thb)}${x.currency !== 'THB' && x.thb != null ? `<small>${esc(fmtMoney(x.amount, x.currency))}</small>` : ''}</b></button>`;
+    const row = (x) => `<button class="pl-item" data-p="${x.act}" data-id="${esc(x.id)}"><span>${x.due && !ro ? '⏳ ' : ''}${esc(x.name)}</span><b>${x.thb == null ? esc(fmtMoney(x.amount, x.currency)) : baht(x.thb)}${x.currency !== 'THB' && x.thb != null ? `<small>${esc(fmtMoney(x.amount, x.currency))}</small>` : ''}</b></button>`;
     return `<div class="card pl-card pl-money"><small>ใช้ไปและจองไว้แล้ว</small><div class="pl-total">${baht(tot)}</div>
         ${p.budget ? `<div class="pl-left ${left < 0 ? 'over' : ''}">${left < 0 ? `เกินงบ ${baht(-left)}` : `เหลือ ${baht(left)}`}</div>` : ''}
         <div class="bar">${byCat.map(([k, l]) => `<span style="width:${(sum(l) / Math.max(tot, p.budget, 1)) * 100}%;background:${EXP_CATS[k][2]}"></span>`).join('')}</div>
         <div class="legend">${p.budget ? `จากงบ ${baht(p.budget)} · ใช้ ${Math.round((tot / p.budget) * 100)}%` : 'ยังไม่ได้ตั้งงบ'}</div>
+        ${ro || !items.length ? '' : `<div class="pl-due"><span>✅ จ่ายแล้ว<b>${baht(tot - due)}</b></span><span>⏳ ยังไม่จ่าย<b>${baht(due)}</b></span></div>`}
         ${ro ? '' : btn('budget', p.budget ? '✏️ แก้งบ' : '🎯 ตั้งงบทริป')}</div>
       <div class="pl-stats pl-3"><div class="pl-stat" style="--c:#8fd3ff"><small>เฉลี่ยต่อวัน</small><b>${n ? baht(tot / n) : '–'}</b></div><div class="pl-stat" style="--c:#7be0b5"><small>ต่อคน (${p.people})</small><b>${baht(tot / (p.people || 1))}</b></div><div class="pl-stat" style="--c:#c9b6ff"><small>รายการ</small><b>${items.length}</b></div></div>
       ${ro ? '' : btn('cost', '＋ จดค่าใช้จ่าย', 'primary pl-wide')}
@@ -553,14 +556,15 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       <div class="pl-2">${F(fl ? 'สายการบิน' : 'บริษัท/ขบวน', inp('name', b.name, 'maxlength="60"'))}${F(fl ? 'เลขเที่ยวบิน' : 'ที่นั่ง', inp('no', b.no, 'maxlength="20"'))}</div>`
       : `${F(b.type === 'stay' ? 'ชื่อที่พัก' : 'บริษัทรถเช่า', inp('name', b.name, 'maxlength="80"'))}
       <div class="pl-2">${F(b.type === 'stay' ? 'เช็คอิน' : 'วันรับรถ', inp('date', b.date, 'type="date"'))}${F(b.type === 'stay' ? 'เช็คเอาท์' : 'วันคืนรถ', inp('date2', b.date2, 'type="date"'))}</div>`}
-      ${money(b)}${F('โน้ต เช่น เลขจอง (ไม่ถูกแชร์ไปกับลิงก์)', inp('note', b.note, 'maxlength="200"'))}
+      ${money(b)}<div class="exp-cats pl-pay"><label><input type="radio" name="paid" value="yes" ${b.paid ? 'checked' : ''}><span>✅ จ่ายแล้ว</span></label><label><input type="radio" name="paid" value="no" ${b.paid ? '' : 'checked'}><span>⏳ ยังไม่จ่าย</span></label></div>
+      ${F('โน้ต เช่น เลขจอง (ไม่ถูกแชร์ไปกับลิงก์)', inp('note', b.note, 'maxlength="200"'))}
       ${old ? btn('bookDel', '🗑️ ลบการจองนี้', 'pl-del', `type="button" data-id="${esc(b.id)}"`) : ''}`, async (f) => {
       if (!f.date) return 'ใส่วันที่ก่อนนะ';
       if (f.date2 && f.date2 < f.date) return 'วันที่หลังมาก่อนวันแรก ลองดูอีกทีนะ';
       if (fl) { f.from = f.from.trim().toUpperCase(); f.to = f.to.trim().toUpperCase(); }
       if (leg && (!f.from || !f.to)) return 'ใส่ต้นทางกับปลายทางก่อนนะ';
       if (b.type === 'stay' && (!f.date2 || f.date2 === f.date)) return 'ใส่วันเช็คเอาท์หลังวันเช็คอินนะ';
-      const nb = { ...b, ...f, id: b.id || uid(), amount: num(f.amount) };
+      const nb = { ...b, ...f, id: b.id || uid(), amount: num(f.amount), paid: f.paid === 'yes' };
       nb.thb = nb.amount ? await toBaht(nb.amount, nb.currency) : null;
       if (old) Object.assign(old, nb); else p.books.push(nb);
       P.bcat = b.type;

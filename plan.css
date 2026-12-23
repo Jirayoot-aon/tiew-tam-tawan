@@ -127,6 +127,13 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .pl-item b { flex: none; text-align: right; }
 .pl-item b small { display: block; color: var(--muted); }
 
+.pl-due { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.pl-due span { background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; padding: 6px 10px; font-size: 13px; }
+.pl-due b { display: block; font-size: 17px; }
+.pl-bdate { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+#plan .pl-paid { background: #ffe3b0; color: var(--ink); }
+#plan .pl-paid.yes { background: var(--mint); }
+
 /* checklists */
 .pl-prog { display: block; width: 80%; height: 8px; border: 2px solid var(--ink); border-radius: 9px; background: #fff; overflow: hidden; }
 .pl-prog i { display: block; height: 100%; background: #2bb673; }

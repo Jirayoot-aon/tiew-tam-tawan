@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 19;
+const APP_VER = 20;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -51,17 +51,17 @@ const Help = (() => {
         <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
       ${step(1, '#8fd3ff', 'ก่อนไป: วางแผน', ['ตั้งชื่อทริป แล้วกด 🗓️ ใส่วันไป–กลับ', 'แตะ ⭐ ที่เก็บไว้ ค้นที่ที่อยากไป', 'แตะชื่อที่นั้น เลือกว่าจะไปวันไหน', 'จองอะไรไว้แล้ว ใส่ใน 🎫 การจอง พร้อมราคา'], '<button class="primary" data-act="newTrip">✈️ เริ่มทริปแรก</button>')}
       ${step(2, '#ffd84d', 'ถึงแล้ว: ปักหมุด', ['กดปุ่มแดง 📍 ปักหมุดที่ฉันอยู่', 'แตะเลือกชื่อร้าน หรือพิมพ์เอง', 'ใส่รูป และจดเงินที่จ่าย'], '<button class="primary" data-h="pin">📍 ลองปักหมุดตรงนี้</button>')}
-      ${step(3, '#7be0b5', 'กลับมา: ดูย้อนหลัง', ['กด 📚 ดูรูป เส้นทาง และเงินที่ใช้', 'กดสำรองข้อมูลเก็บไว้ เพราะรูปอยู่ในมือถือเครื่องนี้เท่านั้น'], '<button class="ghost" data-h="list">📚 เปิดสมุดทริป</button>')}
+      ${step(3, '#7be0b5', 'กลับมา: ดูย้อนหลัง', ['พอเลยวันกลับ ทริปจะย้ายไป 📖 Last Trip เอง', 'กดเข้าไปดูรูป เส้นทาง และเงินที่ใช้', 'กด 📚 สำรองข้อมูลเก็บไว้ เพราะรูปอยู่ในมือถือเครื่องนี้เท่านั้น'], '<button class="ghost" data-h="list">📖 เปิด Last Trip</button>')}
       <h3>🔎 อยากหาร้าน</h3>
       <p class="hp-p">พิมพ์ชื่อในช่องค้นหา หรือซูมแผนที่เข้าไปใกล้ๆ แล้ว<b>แตะร้าน</b> จะมีปุ่มไปยังไง ดูรีวิว และปักหมุด</p>
       <h3>🔘 ปุ่มบนหน้าจอ</h3>
-      <div class="card hp-keys">${key('📚', 'สมุดทริป แพลน และสำรองข้อมูล')}${key('🎯', 'ปักหมุดที่อื่น โดยเลื่อนแผนที่ไปหา')}${key('🎮', 'เกมจับภูตตามที่เที่ยว')}${key('📷', 'ปักหมุดจากรูปเก่า')}${key('🎨', 'สลับแผนที่ แบบ Google / การ์ตูน')}${key('<b class="hp-g">G</b>', 'เปิดตรงนี้ใน Google Maps')}${key('❓', 'เปิดคู่มือนี้อีกครั้ง')}</div>`;
+      <div class="card hp-keys">${key('✈️', 'Next Trip: ทริปที่จะไป และแพลน')}${key('📖', 'Last Trip: ทริปที่เที่ยวจบแล้ว')}${key('📚', 'ทุกทริป ทุกหมุด และสำรองข้อมูล')}${key('🎯', 'ปักหมุดที่อื่น โดยเลื่อนแผนที่ไปหา')}${key('🎮', 'เกมจับภูตตามที่เที่ยว')}${key('📷', 'ปักหมุดจากรูปเก่า')}${key('🎨', 'สลับแผนที่ แบบ Google / การ์ตูน')}${key('<b class="hp-g">G</b>', 'เปิดตรงนี้ใน Google Maps')}${key('❓', 'เปิดคู่มือนี้อีกครั้ง')}</div>`;
     showSheet();
   }
   document.addEventListener('click', (e) => {
     const h = e.target.closest?.('[data-h]')?.dataset.h;
     if (h === 'pin') { closeSheet(); $('#btnPinHere').click(); }
-    if (h === 'list') openList();
+    if (h === 'list') openList('last');
   });
   function button() {
     const b = document.createElement('button');
@@ -261,7 +261,7 @@ const Nav = (() => {
   const n = document.createElement('div');
   n.id = 'news';
   n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
-    <ul><li>🎫 ตั๋ว โรงแรม รถเช่า ติ๊กได้ว่าจ่ายแล้วหรือยัง</li><li>💰 แท็บงบ แยกยอดจ่ายแล้ว / ยังไม่จ่าย</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
+    <ul><li>✈️ ปุ่ม Next Trip ด้านล่าง รวมทริปที่จะไป</li><li>📖 เที่ยวจบแล้ว ทริปย้ายไป Last Trip เอง</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
     <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');

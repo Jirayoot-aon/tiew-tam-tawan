@@ -34,7 +34,6 @@
   </form>
   <div id="results" class="results hidden"></div>
   <div id="pendingBar" class="pending hidden"><span id="pendingText"></span><button id="pendingX" aria-label="ทิ้งรูปที่รอ">✕</button></div>
-  <button id="tripNow" class="trip-now hidden"></button>
   <button id="routeChip" class="route-chip hidden"></button>
 </div>
 <div id="bigText" class="hidden"></div>
@@ -51,10 +50,16 @@
 <div id="hello" class="hidden">ไปเที่ยวไหนกัน? กด 📍 ปักหมุดแรกเลย!</div>
 
 <div class="fabs" id="fabs">
-  <button class="fab small" id="btnList" title="หมุดทั้งหมด">📚</button>
-  <button class="fab main" id="btnPinHere">📍 ปักหมุดที่ฉันอยู่</button>
-  <button class="fab small" id="btnPick" title="ปักบนแผนที่">🎯</button>
-  <button class="fab small" id="btnGame" title="ภูตเที่ยว">🎮</button>
+  <div class="fab-row">
+    <button class="fab small" id="btnList" title="หมุดทั้งหมด">📚</button>
+    <button class="fab main" id="btnPinHere">📍 ปักหมุดที่ฉันอยู่</button>
+    <button class="fab small" id="btnPick" title="ปักบนแผนที่">🎯</button>
+    <button class="fab small" id="btnGame" title="ภูตเที่ยว">🎮</button>
+  </div>
+  <div class="trip-tabs">
+    <button class="fab" id="btnLast"><span>📖</span><div><b>Last Trip</b><small></small></div></button>
+    <button class="fab" id="btnNext"><span>✈️</span><div><b>Next Trip</b><small></small></div></button>
+  </div>
 </div>
 
 <div id="sheet" class="sheet hidden">

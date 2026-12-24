@@ -663,8 +663,8 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
 
   // from the search box on the main map
   async function quickSave(r) {
-    const id = activeTrip.get(), trip = id && await dbGet('trips', id);
-    if (!trip) return toast('เปิด 📚 แล้วเริ่มทริปก่อน ถึงจะเก็บที่เข้าแพลนได้', 3500);
+    const id = activeTrip.get(), trip = (id && await dbGet('trips', id)) || splitTrips(await dbAll('trips')).next[0];
+    if (!trip) return toast('กด ✈️ Next Trip แล้วเริ่มทริปก่อน ถึงจะเก็บที่เข้าแพลนได้', 3500);
     trip.plan = norm(trip.plan);
     trip.plan.places.push(toPlace(r, 0));
     await dbPut('trips', trip);

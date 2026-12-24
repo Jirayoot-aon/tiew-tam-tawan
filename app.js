@@ -36,7 +36,16 @@ const dbDel = (s, k) => done(store(s, 'readwrite').delete(k));
 const photosOf = (pinId) => done(store('photos').index('pinId').getAll(pinId)).then((a) => a.sort((x, y) => x.created - y.created));
 const expensesOf = (pinId) => done(store('expenses').index('pinId').getAll(pinId)).then((a) => a.sort((x, y) => x.created - y.created));
 // The trip new pins go into (picked in the pin sheet or the trip book).
-const activeTrip = { get: () => localStorage.getItem('activeTrip') || '', set: (id) => localStorage.setItem('activeTrip', id || '') };
+const activeTrip = { get: () => localStorage.getItem('activeTrip') || '', set: (id) => { localStorage.setItem('activeTrip', id || ''); localStorage.setItem('activeSince', localToday()); } };
+/* Next Trip = planned or under way, Last Trip = the day after its return date has come. Worked out from the dates, nothing is moved. */
+function localToday() { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
+const tripEnded = (t) => !!t.plan?.end && t.plan.end < localToday();
+const tripOn = (t) => !!t.plan?.start && t.plan.start <= localToday() && !tripEnded(t);
+const splitTrips = (trips) => ({
+  next: trips.filter((t) => !tripEnded(t)).sort((a, b) => (a.plan?.start || '9').localeCompare(b.plan?.start || '9') || b.created - a.created),
+  last: trips.filter(tripEnded).sort((a, b) => b.plan.end.localeCompare(a.plan.end)),
+});
+const tripWhen = (t) => (!t.plan?.start ? 'ยังไม่ใส่วัน' : tripEnded(t) ? 'จบแล้ว' : tripOn(t) ? 'กำลังเที่ยว' : `อีก ${Math.round((Date.parse(t.plan.start) - Date.parse(localToday())) / 864e5)} วัน`);
 
 /* ---------------- small helpers ---------------- */
 let toastTimer;
@@ -325,10 +334,22 @@ async function updateCount() {
   const n = (await dbAll('pins')).length;
   $('#pinCount').textContent = n ? `· ${n} ที่` : '';
   $('#hello').classList.toggle('hidden', n > 0 || !sheet.classList.contains('hidden'));
-  const t = activeTrip.get() ? await dbGet('trips', activeTrip.get()) : null;
-  $('#tripNow').textContent = t ? `✈️ ${t.name} · แพลน ›` : '';
-  $('#tripNow').classList.toggle('hidden', !t);
+  await syncTrips();
 }
+// the two trip buttons, and which trip new pins go into once a trip is over
+async function syncTrips() {
+  const trips = await dbAll('trips'), now = trips.find((t) => t.id === activeTrip.get());
+  // chosen again after it ended (adding old photos, say) → leave it alone
+  if (now && tripEnded(now) && (localStorage.getItem('activeSince') || '') <= now.plan.end) {
+    activeTrip.set('');
+    toast(`🎉 จบทริป “${esc(now.name)}” แล้ว เก็บไว้ที่ Last Trip ให้แล้วนะ`, 4000);
+  }
+  const { next, last } = splitTrips(trips);
+  if (!activeTrip.get()) { const on = next.find(tripOn); if (on) activeTrip.set(on.id); }
+  $('#btnNext small').textContent = next[0] ? `${tripWhen(next[0])} · ${next[0].name}` : 'วางแผนทริปใหม่';
+  $('#btnLast small').textContent = last[0] ? `${last.length} ทริป · ${last[0].name}` : 'ยังไม่มีทริปที่จบ';
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && db) syncTrips(); });
 
 /* ---------------- creating pins ---------------- */
 function getPosition() {
@@ -999,9 +1020,10 @@ async function openPin(id) {
     }
     pin.tripId = tripId;
     await dbPut('pins', pin);
-    if (tripId) activeTrip.set(tripId);
+    const into = tripId && await dbGet('trips', tripId), live = into && !tripEnded(into); // an old pin put into a finished trip must not pull new pins along
+    if (live) activeTrip.set(tripId);
     updateCount();
-    toast(tripId ? 'ย้ายเข้าทริปแล้ว ✓ หมุดใหม่จะเข้าทริปนี้ด้วย' : 'เอาออกจากทริปแล้ว', 2500);
+    toast(live ? 'ย้ายเข้าทริปแล้ว ✓ หมุดใหม่จะเข้าทริปนี้ด้วย' : tripId ? 'ย้ายเข้าทริปแล้ว ✓' : 'เอาออกจากทริปแล้ว', 2500);
   });
 }
 
@@ -1743,7 +1765,7 @@ async function showRoute(tripId) {
   if (coords.length === 1) map.flyTo({ center: coords[0], zoom: 12 });
   else {
     const b = coords.reduce((acc, c) => acc.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
-    map.fitBounds(b, { padding: { top: 90, bottom: 140, left: 50, right: 50 }, maxZoom: 14, duration: 2000 });
+    map.fitBounds(b, { padding: { top: 90, bottom: 205, left: 50, right: 50 }, maxZoom: 14, duration: 2000 });
   }
   $('#routeChip').innerHTML = `🗺️ ${esc(trip ? trip.name : 'หมุดนอกทริป')} · ${pins.length} ที่ <b>✕</b>`;
   $('#routeChip').classList.remove('hidden');
@@ -1751,16 +1773,19 @@ async function showRoute(tripId) {
 $('#routeChip').addEventListener('click', clearRoute);
 
 /* ---------------- trip book (all pins, grouped by trip) + backup ---------------- */
-$('#btnList').addEventListener('click', openList);
-$('#tripNow').addEventListener('click', () => Plan.open(activeTrip.get()));
+let listView = ''; // '' = everything, 'next' or 'last' = one of the two trip buttons
+$('#btnList').addEventListener('click', () => openList(''));
+$('#btnNext').addEventListener('click', () => openList('next'));
+$('#btnLast').addEventListener('click', () => openList('last'));
 $('#btnGame').addEventListener('click', () => { stopSpin(); Game.open(); });
-async function openList() {
+async function openList(view = listView) {
+  listView = view;
   stopSpin();
   if (current) current.urls.forEach(URL.revokeObjectURL);
   clearPois();
   current = { pin: null, photos: [], urls: [] };
   const pins = (await dbAll('pins')).sort((a, b) => b.created - a.created);
-  const trips = (await dbAll('trips')).sort((a, b) => b.created - a.created);
+  const trips = await dbAll('trips'), { next, last } = splitTrips(trips);
   const expenses = await dbAll('expenses');
   const active = activeTrip.get();
 
@@ -1774,31 +1799,35 @@ async function openList() {
       <div class="sub">${flag(p.cc)} ${esc([p.area, p.country].filter(Boolean).join(', '))} · ${fmtDate(p.created)} · ${ph.length} รูป</div></div>
     </button>`;
   };
-  const moneyOf = (ps) => {
+  const moneyOf = (ps, plan) => { // same total as the budget tab: pins + bookings + costs typed in the plan
     const ids = new Set(ps.map((p) => p.id));
     const by = {};
     let total = 0;
-    for (const x of expenses) if (ids.has(x.pinId) && x.thb != null) { by[x.cat] = (by[x.cat] || 0) + x.thb; total += x.thb; }
+    const planned = [...(plan?.books || []).map((b) => ({ cat: b.type === 'stay' ? 'stay' : 'transport', thb: b.thb })), ...(plan?.costs || [])];
+    for (const x of [...expenses.filter((e) => ids.has(e.pinId)), ...planned]) if (x.thb > 0) { by[x.cat] = (by[x.cat] || 0) + x.thb; total += x.thb; }
     if (!total) return '<div class="muted">ยังไม่ได้จดค่าใช้จ่าย</div>';
     const cats = Object.entries(by).sort((a, b) => b[1] - a[1]);
-    return `<div><b>ใช้ไป ${baht(total)}</b></div>
+    return `<div><b>${planned.length ? 'ใช้และจองไว้' : 'ใช้ไป'} ${baht(total)}</b></div>
       <div class="bar">${cats.map(([k, v]) => `<span style="width:${(v / total) * 100}%;background:${EXP_CATS[k]?.[2] || '#ccc'}"></span>`).join('')}</div>
       <div class="legend">${cats.map(([k, v]) => `${EXP_CATS[k]?.[0] || '✨'} ${baht(v)}`).join(' · ')}</div>`;
   };
   const tripCard = async (t, ps) => {
     const cc = [...new Set(ps.map((p) => p.cc).filter(Boolean))];
-    const dates = ps.length ? `${fmtDate(ps[ps.length - 1].created)} – ${fmtDate(ps[0].created)}` : 'ยังไม่มีหมุด';
+    const day = (s) => fmtDate(Date.parse(`${s}T00:00`));
+    const dates = t?.plan?.start ? `${day(t.plan.start)} – ${day(t.plan.end)}` : ps.length ? `${fmtDate(ps[ps.length - 1].created)} – ${fmtDate(ps[0].created)}` : 'ยังไม่มีหมุด';
     const isActive = t && t.id === active;
     return `<div class="trip ${isActive ? 'on' : ''}">
       <div class="trip-head">
-        <div class="ttl"><div class="nm">${t ? '📖 ' + esc(t.name) + (Game.tripStar(t.id) ? ' ⭐' : '') : '📍 หมุดที่ไม่อยู่ในทริป'}${isActive ? '<span class="tag">ทริปตอนนี้</span>' : ''}</div>
+        <div class="ttl"><div class="nm">${t ? '📖 ' + esc(t.name) + (Game.tripStar(t.id) ? ' ⭐' : '') : '📍 หมุดที่ไม่อยู่ในทริป'}${t ? ` <span class="tag">${tripWhen(t)}</span>` : ''}</div>
           <div class="sub">${dates} · ${ps.length} ที่ ${cc.map(flag).join('')}</div></div>
         ${t ? `<button class="icon sm" data-renametrip="${t.id}" aria-label="แก้ชื่อทริป">✏️</button>` : ''}
       </div>
-      <div class="trip-money">${moneyOf(ps)}</div>
+      <div class="trip-money">${moneyOf(ps, t?.plan)}</div>
+      ${t && !t.plan?.end ? '<p class="note">ใส่วันไป–กลับในแพลน แล้วพอเที่ยวจบ ทริปจะย้ายไป Last Trip เอง</p>' : ''}
       ${t ? `<button class="primary pl-open" data-plan="${t.id}">🧳 เปิดแพลนทริป</button>` : ''}
       <div class="row">
         ${ps.length ? `<button class="chip" data-route="${t ? t.id : ''}">🗺️ ดูเส้นทางบนลูกโลก</button>` : ''}
+        ${isActive ? '<span class="tag">✓ หมุดใหม่เข้าทริปนี้</span>' : ''}
         ${t && !isActive ? `<button class="chip" data-usetrip="${t.id}">📍 ปักหมุดใหม่เข้าทริปนี้</button>` : ''}
         ${t ? `<button class="chip" data-deltrip="${t.id}" aria-label="ลบทริป">🗑️</button>` : ''}
       </div>
@@ -1806,8 +1835,20 @@ async function openList() {
     </div>`;
   };
 
+  const cardsOf = async (l) => (await Promise.all(l.map((t) => tripCard(t, pins.filter((p) => p.tripId === t.id))))).join('');
+  if (view) {
+    const list = view === 'next' ? next : last;
+    body.innerHTML = `
+      <div class="head"><div class="ttl"><div class="big" style="font-size:21px">${view === 'next' ? '✈️ Next Trip' : '📖 Last Trip'}</div>
+        <div class="sub">${view === 'next' ? 'ทริปที่กำลังเที่ยวและกำลังวางแผน' : 'ทริปที่เที่ยวจบแล้ว'}${list.length ? ` · ${list.length} ทริป` : ''}</div></div>
+        <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
+      <div class="row" style="margin:10px 0 12px">${view === 'next' ? '<button class="primary" data-act="newTrip">✈️ เริ่มทริปใหม่</button><button class="ghost" data-act="pasteTrip">📥 วางลิงก์ทริปจากเพื่อน</button>' : ''}</div>
+      ${await cardsOf(list) || `<p class="muted">${view === 'next' ? 'ยังไม่มีทริปที่จะไป กด ✈️ เริ่มทริปใหม่ ได้เลย' : 'ยังไม่มีทริปที่จบ พอเลยวันกลับไป 1 วัน ทริปจะย้ายมาอยู่ตรงนี้เอง'}</p>`}`;
+    return showSheet();
+  }
   const cards = [];
-  for (const t of trips) cards.push(await tripCard(t, pins.filter((p) => p.tripId === t.id)));
+  if (next.length) cards.push('<h3>✈️ Next Trip</h3>', await cardsOf(next));
+  if (last.length) cards.push('<h3>📖 Last Trip</h3>', await cardsOf(last));
   const loose = pins.filter((p) => !p.tripId || !trips.some((t) => t.id === p.tripId));
   if (loose.length) cards.push(await tripCard(null, loose));
   const countries = new Set(pins.map((p) => p.cc).filter(Boolean));
@@ -1862,7 +1903,7 @@ async function importAll(file) {
     for (const p of data.pins) await addPinMarker(p);
     updateCount();
     toast(`กู้คืนแล้ว ${data.pins.length} หมุด ${data.photos.length} รูป ✓`);
-    openList();
+    openList('');
   } catch {
     toast('ไฟล์นี้ใช้กู้คืนไม่ได้', 3000);
   }

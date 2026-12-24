@@ -1,5 +1,5 @@
 /* ภูตเที่ยว (game overlay) — everything scoped under #game so the map styles stay untouched */
-#btnGame { position: absolute; right: 14px; bottom: 74px; background: var(--sun); }
+#btnGame { position: absolute; right: 14px; bottom: calc(100% + 18px); background: var(--sun); }
 
 #game { position: fixed; inset: 0; z-index: 28; background: radial-gradient(circle at 30% 10%, #3b3170, #1a1538 70%); user-select: none; -webkit-user-select: none; }
 #game .g-scr { position: absolute; inset: 0; overflow-y: auto; padding: calc(12px + var(--safe-t)) 14px calc(24px + var(--safe-b)); }

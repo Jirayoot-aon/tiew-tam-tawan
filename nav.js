@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 20;
+const APP_VER = 21;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -54,6 +54,8 @@ const Help = (() => {
       ${step(3, '#7be0b5', 'กลับมา: ดูย้อนหลัง', ['พอเลยวันกลับ ทริปจะย้ายไป 📖 Last Trip เอง', 'กดเข้าไปดูรูป เส้นทาง และเงินที่ใช้', 'กด 📚 สำรองข้อมูลเก็บไว้ เพราะรูปอยู่ในมือถือเครื่องนี้เท่านั้น'], '<button class="ghost" data-h="list">📖 เปิด Last Trip</button>')}
       <h3>🔎 อยากหาร้าน</h3>
       <p class="hp-p">พิมพ์ชื่อในช่องค้นหา หรือซูมแผนที่เข้าไปใกล้ๆ แล้ว<b>แตะร้าน</b> จะมีปุ่มไปยังไง ดูรีวิว และปักหมุด</p>
+      <h3>📋 เอาร้านจาก Google Maps มาใส่</h3>
+      <p class="hp-p">${COPY_HOW} ข้างช่องค้นหา</p>
       <h3>🔘 ปุ่มบนหน้าจอ</h3>
       <div class="card hp-keys">${key('✈️', 'Next Trip: ทริปที่จะไป และแพลน')}${key('📖', 'Last Trip: ทริปที่เที่ยวจบแล้ว')}${key('📚', 'ทุกทริป ทุกหมุด และสำรองข้อมูล')}${key('🎯', 'ปักหมุดที่อื่น โดยเลื่อนแผนที่ไปหา')}${key('🎮', 'เกมจับภูตตามที่เที่ยว')}${key('📷', 'ปักหมุดจากรูปเก่า')}${key('🎨', 'สลับแผนที่ แบบ Google / การ์ตูน')}${key('<b class="hp-g">G</b>', 'เปิดตรงนี้ใน Google Maps')}${key('❓', 'เปิดคู่มือนี้อีกครั้ง')}</div>`;
     showSheet();
@@ -261,7 +263,7 @@ const Nav = (() => {
   const n = document.createElement('div');
   n.id = 'news';
   n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
-    <ul><li>✈️ ปุ่ม Next Trip ด้านล่าง รวมทริปที่จะไป</li><li>📖 เที่ยวจบแล้ว ทริปย้ายไป Last Trip เอง</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
+    <ul><li>📋 เอาร้านจาก Google Maps มาวางได้ ไม่ต้องใช้พิกัด</li><li>👉 ใน Google แตะรหัสแบบ XF5R+8C แล้วกลับมากด 📋</li><li>✈️ ปุ่ม Next Trip / Last Trip อยู่ด้านล่าง</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
     <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');

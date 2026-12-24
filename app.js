@@ -518,7 +518,7 @@ function askPlaceName(lat, lng, acc, opts = {}) {
   // pasting a whole Google Maps share into the box works too
   nameEl.addEventListener('paste', (e) => {
     const t = e.clipboardData?.getData('text') || '';
-    if (!/https?:\/\/|\n/.test(t)) return;
+    if (!/https?:\/\/|\n/.test(t) && !plusIn(t)) return;
     e.preventDefault();
     useShared(t);
   });
@@ -528,8 +528,18 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     if (!t.trim()) { nameEl.focus(); return toast('กดค้างในช่องชื่อ แล้วเลือก “วาง” ได้เลย', 3500); }
     useShared(t);
   }
-  function useShared(t) {
-    const s = parseShared(t);
+  async function useShared(t) {
+    const s = parseShared(t), code = s.lat == null && plusIn(t);
+    if (code) {
+      toast('<span class="spin">🔎</span> กำลังถอดรหัส...', 0);
+      let p;
+      try { p = await spotFromPlus(t); } catch { p = { why: 'ถอดรหัสไม่ได้ ลองอีกครั้งนะ' }; }
+      if (!document.body.contains(nameEl)) return toast('', 1);
+      if (p.why) return toast(esc(p.why), 4000);
+      toast('', 1);
+      Object.assign(s, { lat: p.lat, lng: p.lng, name: '' });
+      if (distM(lat, lng, s.lat, s.lng) <= 15) return toast('หมุดอยู่ตรงนั้นแล้ว พิมพ์ชื่อได้เลย', 2500);
+    }
     if (s.lat != null && distM(lat, lng, s.lat, s.lng) > 15) { // the link has the shop's real position: move the 📌 there
       body.onclick = null;
       return askPlaceName(s.lat, s.lng, null, { name: s.name, note: `📌 ย้ายหมุดไปตามตำแหน่งในลิงก์ (ห่างจากเดิม ${Math.round(distM(lat, lng, s.lat, s.lng))} ม.)` });
@@ -652,10 +662,12 @@ const ZOOM_OUT_TYPES = ['city', 'town', 'administrative', 'state', 'country', 'i
 
 // "13.7437, 100.4889", "13.7437 100.4889", or a Google/Apple/OSM maps link with coordinates in it
 function parseCoords(q) {
-  const s = q.trim();
+  const s = q.trim().replace(/^\((.*)\)$/, '$1');
   const ok = (lat, lng) => Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
   let m = s.match(/^(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)$/);
   if (m && ok(+m[1], +m[2])) return { lat: +m[1], lng: +m[2], name: '' };
+  m = s.match(/^(\d{1,2})°\s*(\d{1,2})['′’]\s*([\d.]+)["″”]\s*([NS])[\s,]+(\d{1,3})°\s*(\d{1,2})['′’]\s*([\d.]+)["″”]\s*([EW])$/i); // 13°44'37.3"N 100°29'20.0"E
+  if (m) { const v = (i) => (+m[i] + m[i + 1] / 60 + m[i + 2] / 3600) * (/[SW]/i.test(m[i + 3]) ? -1 : 1); if (ok(v(1), v(5))) return { lat: v(1), lng: v(5), name: '' }; }
   if (!/^https?:\/\//i.test(s)) return null;
   let name = '';
   try { name = decodeURIComponent((s.match(/\/place\/([^/@]+)/) || [])[1] || '').replace(/\+/g, ' '); } catch { /* bad escape */ }
@@ -666,6 +678,52 @@ function parseCoords(q) {
   return m && ok(+m[1], +m[2]) ? { lat: +m[1], lng: +m[2], name } : null;
 }
 const isShortLink = (q) => /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(q.trim());
+
+/* Plus Codes ("XF5R+8C กรุงเทพมหานคร"): one tap copies them from any place page in Google Maps, and they decode without a server.
+   Short ones only say where inside a 1° square, so the town written after them (or the map on screen) tells which square. */
+const OLC = '23456789CFGHJMPQRVWX';
+function plusIn(text) {
+  const t = text.replace(/https?:\/\/\S+/g, ' '), m = t.match(/(?:^|[\s,(])((?:[2-9CFGHJMPQRVWX]{2}){2,4}\+[2-9CFGHJMPQRVWX]{2,3})(?=$|[\s,)])/i);
+  return m && { code: m[1].toUpperCase(), near: t.replace(m[1], ' ').replace(/[(),\s]+/g, ' ').trim() };
+}
+function olcDecode(code) { // middle of the square
+  const c = code.replace('+', '');
+  let lat = -90, lng = -180, step = 20;
+  for (let i = 0; i + 1 < Math.min(10, c.length); i += 2) { lat += OLC.indexOf(c[i]) * step; lng += OLC.indexOf(c[i + 1]) * step; if (i + 3 < Math.min(10, c.length)) step /= 20; }
+  if (c.length < 11) return { lat: lat + step / 2, lng: lng + step / 2 };
+  const v = OLC.indexOf(c[10]);
+  return { lat: lat + (Math.floor(v / 4) + 0.5) * (step / 5), lng: lng + ((v % 4) + 0.5) * (step / 4) };
+}
+function olcNear(code, ref) { // put back the digits a short code leaves out, choosing the square closest to ref
+  const cut = 8 - code.indexOf('+'), res = 20 ** (2 - cut / 2);
+  let a = ref.lat + 90, b = ref.lng + 180, pre = '';
+  for (let i = 0, s = 20; i < cut; i += 2, s /= 20) { pre += OLC[Math.floor(a / s)] + OLC[Math.floor(b / s)]; a %= s; b %= s; }
+  const p = olcDecode(pre + code);
+  if (ref.lat + res / 2 < p.lat) p.lat -= res; else if (ref.lat - res / 2 > p.lat) p.lat += res;
+  if (ref.lng + res / 2 < p.lng) p.lng -= res; else if (ref.lng - res / 2 > p.lng) p.lng += res;
+  return p;
+}
+async function spotFromPlus(text, isStale) { // → { lat, lng, sub } or { why }
+  const { code, near } = plusIn(text);
+  if (code.indexOf('+') === 8) return { ...olcDecode(code), sub: code };
+  if (!near) {
+    const ref = map.getZoom() >= 9 ? map.getCenter() : here;
+    return ref ? { ...olcNear(code, ref), sub: `${code} · แถวที่แผนที่เปิดอยู่` } : { why: 'รหัสนี้ต้องมีชื่อเมืองต่อท้าย เช่น “XF5R+8C กรุงเทพ” พิมพ์ชื่อเมืองเพิ่มได้เลย' };
+  }
+  const w = near.split(' '), cut = [near, w.slice(1).join(' '), w.slice(0, -1).join(' '), w.slice(1, -1).join(' '), w.slice(-2).join(' '), ...w];
+  const spans = (r) => { const [s, n, a, b] = r.box.map(Number); return Math.max(n - s, b - a); };
+  const inside = (r, o) => { const [s, n, a, b] = o.box.map(Number); return r.lat >= s && r.lat <= n && r.lng >= a && r.lng <= b; };
+  let big = null;
+  for (const q of [...new Set(cut)].filter(Boolean).slice(0, 7)) {
+    const list = (await nominatimSearch(q, isStale)).filter((x) => x.zoomOut && x.box), top = list[0];
+    if (!top || spans(top) > 6) continue; // a country says nothing about which square
+    const town = list.find((r) => spans(r) < 1 && (r === top || inside(r, top)) && (!big || inside(r, big))); // "Fukuoka" → the prefecture first, then the city in it
+    if (town) return { ...olcNear(code, town), sub: `${code} · แถว ${[town.name, town.city].filter((x, i, a) => x && a.indexOf(x) === i).join(', ')}` };
+    big ||= top; // a whole province: the square could be the wrong one
+  }
+  return big ? { ...olcNear(code, big), sub: `${code} · ⚠️ เช็กบนแผนที่ก่อนว่าถูกที่ไหม` } : { why: `หาเมือง “${near}” ไม่เจอ ลองพิมพ์ชื่อเมืองต่อท้ายรหัสแทน` };
+}
+const COPY_HOW = 'ใน Google Maps แตะร้าน → เลื่อนลงหารหัสแบบ <b>XF5R+8C</b> → แตะเพื่อคัดลอก → กลับมากด 📋';
 
 async function photonSearch(q) {
   const c = map.getCenter();
@@ -730,16 +788,17 @@ async function ownPinHits(q) {
   if (!s) return [];
   return (await dbAll('pins')).filter((p) => [p.name, p.area, p.country, p.note].some((x) => (x || '').toLowerCase().includes(s))).slice(0, 5);
 }
+const spotHit = (co) => ({ name: co.name || 'จุดจาก Google Maps', noName: !co.name, local: '', lat: co.lat, lng: co.lng, sub: co.sub || `${co.lat.toFixed(5)}, ${co.lng.toFixed(5)}`, icon: '🎯' });
 function renderResults(pins, places, state, q = '') {
   const co = parseCoords(q);
-  searchHits = co ? [{ name: co.name || 'ตำแหน่งจากพิกัด', noName: !co.name, local: '', lat: co.lat, lng: co.lng, sub: `${co.lat.toFixed(5)}, ${co.lng.toFixed(5)}`, icon: '🎯' }, ...places] : places;
+  searchHits = co ? [spotHit(co), ...places] : places;
   const rows = [];
   if (co) {
     rows.push('<div class="res-head">🎯 จากพิกัด/ลิงก์ที่วาง</div>');
     rows.push(`<button class="res" data-resplace="0"><span class="res-ic">🎯</span><span><div class="res-nm">${esc(searchHits[0].name)}</div>
       <div class="res-sub">${esc(searchHits[0].sub)} · แตะเพื่อไปดูและปักหมุด</div></span></button>`);
   } else if (isShortLink(q)) {
-    rows.push(`<p class="muted">ลิงก์แชร์แบบสั้นของ Google แอปเปิดดูข้างในไม่ได้ 😢<br>ใน Google Maps ให้<b>กดค้างตรงร้าน</b> แล้วก๊อปตัวเลขพิกัด (เช่น 13.7437, 100.4889) มาวางแทนนะ</p>`);
+    rows.push(`<p class="muted">ลิงก์แชร์แบบสั้นของ Google แอปเปิดดูข้างในไม่ได้ 😢 ใช้รหัสร้านแทนนะ<br>${COPY_HOW}</p>`);
   }
   const off = co ? 1 : 0;
   if (pins.length) {
@@ -760,7 +819,7 @@ function renderResults(pins, places, state, q = '') {
     const c = map.getCenter();
     rows.push(`<a class="res res-g" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(q.trim())}/@${c.lat.toFixed(4)},${c.lng.toFixed(4)},14z">
       <span class="res-ic">🔎</span><span><div class="res-nm">ค้น “${esc(q.trim())}” ใน Google Maps</div>
-      <div class="res-sub">เจอแล้วกดค้างตรงร้าน → ก๊อปพิกัด → มาวางในช่องนี้เพื่อปักหมุด</div></span></a>`);
+      <div class="res-sub">แตะร้าน → แตะรหัสแบบ XF5R+8C เพื่อคัดลอก → กลับมากด 📋</div></span></a>`);
   }
   results.innerHTML = rows.join('');
   results.classList.toggle('hidden', !rows.length);
@@ -776,6 +835,7 @@ $('#q').addEventListener('input', async (e) => {
   const q = e.target.value;
   clearTimeout(typeTimer);
   if (!q.trim()) { results.classList.add('hidden'); return; }
+  if (plusIn(q)) { typeTimer = setTimeout(() => { if (seq === searchSeq) goPlus(q); }, 700); return; }
   const pins = await ownPinHits(q);
   if (seq !== searchSeq) return;
   const quiet = parseCoords(q) || isShortLink(q) || q.trim().length < 2;
@@ -799,6 +859,7 @@ $('#searchForm').addEventListener('submit', async (e) => {
   if (!q) return;
   const seq = ++searchSeq;
   clearTimeout(typeTimer);
+  if (plusIn(q)) return goPlus(q);
   const pins = await ownPinHits(q);
   const co = parseCoords(q);
   if (co) { renderResults(pins, [], 'done', q); showSearchPlace(searchHits[0]); results.classList.add('hidden'); $('#q').blur(); return; }
@@ -808,6 +869,29 @@ $('#searchForm').addEventListener('submit', async (e) => {
   if (seq !== searchSeq) return;
   const places = withShops(shops.value || [], mergePlaces(nomi.value || [], pho.value || []), 8);
   renderResults(pins, places, nomi.status === 'rejected' && pho.status === 'rejected' ? 'error' : 'done', q);
+});
+async function goPlus(q) {
+  const seq = ++searchSeq;
+  results.innerHTML = '<p class="muted"><span class="spin">🔎</span> กำลังถอดรหัส Google Maps...</p>';
+  results.classList.remove('hidden');
+  let s;
+  try { s = await spotFromPlus(q, () => seq !== searchSeq); } catch { s = { why: 'ถอดรหัสไม่ได้ (เน็ตไม่ดี?) ลองกด 🔎 อีกครั้งนะ' }; }
+  if (seq !== searchSeq) return;
+  if (s.why) { results.innerHTML = `<p class="muted">${esc(s.why)}</p>`; return; }
+  results.classList.add('hidden');
+  $('#q').blur();
+  showSearchPlace(spotHit(s));
+}
+// 📋 next to the search box: whatever was copied in Google Maps (code, link, coordinates or a name)
+$('#qPaste').addEventListener('click', async () => {
+  stopSpin();
+  let t = '';
+  try { t = (await navigator.clipboard.readText()).trim(); } catch { /* blocked: fall back to long-press paste */ }
+  if (!t) { $('#q').focus(); return toast(`ยังไม่มีอะไรให้วาง<br><small>${COPY_HOW}</small>`, 6000); }
+  const s = parseShared(t.slice(0, 2000));
+  $('#q').value = t.slice(0, 2000).replace(/\s+/g, ' ');
+  if (s.lat != null) { searchSeq++; results.classList.add('hidden'); return showSearchPlace(spotHit(s)); }
+  if (s.hasLink && !plusIn(t)) $('#q').dispatchEvent(new Event('input')); else $('#searchForm').requestSubmit();
 });
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.search, .results')) results.classList.add('hidden');
@@ -852,10 +936,15 @@ function showSearchPlace(r) {
   searchMarker = new maplibregl.Marker({ element: mk, anchor: 'bottom' }).setLngLat([r.lng, r.lat]).setPopup(popup).addTo(map);
   popup.on('close', () => { /* keep the 📌 so it can be tapped again */ });
   searchMarker.togglePopup();
-  el.querySelector('[data-sp-plan]').addEventListener('click', () => Plan.quickSave(r));
+  el.querySelector('[data-sp-plan]').addEventListener('click', () => {
+    if (!r.noName) return Plan.quickSave(r);
+    const name = prompt('ที่นี่ชื่ออะไร', '');
+    if (name && name.trim()) Plan.quickSave({ ...r, name: name.trim().slice(0, 80) });
+  });
   el.querySelector('[data-sp-pin]').addEventListener('click', async () => {
     searchMarker?.remove(); searchMarker = null;
     $('#q').value = '';
+    if (r.noName && !pendingPhotos.length) return askPlaceName(r.lat, r.lng); // a bare spot: pick or type its name first
     await createPin(r.lat, r.lng, r.zoomOut || r.noName ? null : r.name); // bare coordinates: let reverse geocoding name it
   });
 }

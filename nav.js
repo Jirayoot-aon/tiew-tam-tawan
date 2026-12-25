@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 22;
+const APP_VER = 23;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {

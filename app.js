@@ -888,6 +888,7 @@ $('#qPaste').addEventListener('click', async () => {
   let t = '';
   try { t = (await navigator.clipboard.readText()).trim(); } catch { /* blocked: fall back to long-press paste */ }
   if (!t) { $('#q').focus(); return toast(`ยังไม่มีอะไรให้วาง<br><small>${COPY_HOW}</small>`, 6000); }
+  if (t.includes('#trip=')) return Plan.openLink(t); // a trip link
   const s = parseShared(t.slice(0, 2000));
   $('#q').value = t.slice(0, 2000).replace(/\s+/g, ' ');
   if (s.lat != null) { searchSeq++; results.classList.add('hidden'); return showSearchPlace(spotHit(s)); }

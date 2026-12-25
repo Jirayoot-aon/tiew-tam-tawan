@@ -205,7 +205,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     closeSheet();
     clearRoute();
     searchMarker?.remove(); searchMarker = null; // and its popup
-    P = { trip, plan: trip.plan, ro, tab, day: Math.max(1, dayOf(trip.plan, today())), by: 'cat', bcat: '', exp: [], pins: [] };
+    P = { trip, plan: trip.plan, ro, tab, day: Math.max(1, dayOf(trip.plan, today())), by: 'cat', bcat: '', exp: [], pins: [], mine: ro && !!db && (await dbAll('trips')).length > 0 };
     await loadSpent();
     document.body.classList.add('planning');
     root.classList.toggle('ro', ro);
@@ -242,7 +242,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     panel.classList.toggle('on-map', onMap);
     if (!onMap) panel.classList.remove('tall');
     const y = box.scrollTop;
-    box.innerHTML = (ro ? `<div class="pl-copy"><b>📥 เพื่อนแชร์ทริปนี้มาให้</b>${btn('copy', '➕ คัดลอกไปที่ทริปของฉัน', 'primary')}</div>` : '')
+    box.innerHTML = (ro ? `<div class="pl-copy"><b>📥 ทริปจากลิงก์</b>${P.mine ? btn('merge', '➕ เพิ่มเข้าทริปที่มีอยู่', 'primary') : ''}${btn('copy', P.mine ? 'แยกเป็นทริปใหม่' : '➕ คัดลอกไปที่ทริปของฉัน', P.mine ? 'ghost' : 'primary')}</div>` : '')
       + { over: vOver, places: vPlaces, days: vDays, money: vMoney, checks: vChecks }[P.tab]()
       + (onMap ? '<p class="note">แผนที่ © OpenStreetMap · OpenFreeMap · ระยะทางและเวลาเป็นค่าประมาณ</p>' : '');
     box.scrollTop = top ? 0 : y;
@@ -752,6 +752,29 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       } catch (e) { if (e.name !== 'AbortError') prompt('คัดลอกลิงก์นี้ส่งให้เพื่อน', url); }
     }, '📤 ส่งลิงก์');
   }
+  // put what a link carries into a trip we already have; same bookings and places are not added twice
+  async function mergeDlg() {
+    const src = P.trip, sp = src.plan, { next, last } = splitTrips(await dbAll('trips')), mine = [...next, ...last];
+    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const pick = mine.find((t) => same(t.name, src.name)) || mine.find((t) => t.name.includes(src.name) || src.name.includes(t.name)) || mine[0];
+    const priced = sp.books.some((b) => b.amount > 0);
+    modal('➕ เพิ่มเข้าทริปที่มีอยู่', `${F('ทริปไหน', `<select name="to">${mine.map((t) => `<option value="${esc(t.id)}" ${t === pick ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>`)}
+      <div class="card">${[...sp.books.map((b) => `${BOOK[b.type].ic} ${esc(b.name || BOOK[b.type].label)}${b.date ? ` · ${fmt(b.date)}` : ''}${b.amount > 0 ? ` · ${fmtMoney(b.amount, b.currency)}` : ''}`), sp.places.length ? `📍 จุดบนแผนที่ ${sp.places.length} ที่` : '', sp.costs.length ? `💰 ค่าใช้จ่าย ${sp.costs.length} รายการ` : ''].filter(Boolean).join('<br>') || 'ลิงก์นี้ไม่มีการจองหรือสถานที่'}</div>
+      ${priced ? '<div class="exp-cats pl-pay" style="margin-top:12px"><label><input type="radio" name="paid" value="yes"><span>✅ จ่ายแล้วทั้งหมด</span></label><label><input type="radio" name="paid" value="no" checked><span>⏳ ยังไม่จ่าย</span></label></div>' : ''}`, async (f) => {
+      const t = await dbGet('trips', f.to);
+      if (!t) return 'ไม่เจอทริปนี้แล้ว';
+      const p = t.plan = norm(t.plan), day = (d) => (d && sp.start ? dayOf(p, addDays(sp.start, d - 1)) : 0);
+      let n = 0, off = 0;
+      for (const b of sp.books) if (!p.books.some((x) => x.type === b.type && x.date === b.date && same(x.name || '', b.name || ''))) { p.books.push({ ...b, id: uid(), paid: f.paid === 'yes' }); n++; }
+      for (const x of sp.places) if (!p.places.some((y) => same(y.name, x.name))) { const at = day(x.day); if (x.day && !at) off++; p.places.push({ ...x, id: uid(), day: at }); n++; }
+      for (const c of sp.costs) if (!p.costs.some((x) => same(x.name || '', c.name || '') && x.amount === c.amount && x.cat === c.cat)) { p.costs.push({ ...c, id: uid(), day: day(c.day) }); n++; }
+      await dbPut('trips', t);
+      if (location.hash.startsWith('#trip=')) history.replaceState(null, '', location.pathname);
+      await open(t.id);
+      toast(!n ? 'มีอยู่ในทริปนี้ครบแล้ว ไม่ได้เพิ่มซ้ำ' : `เพิ่มเข้า “${esc(t.name)}” แล้ว ${n} รายการ ✓${off ? '<br><small>บางที่ยังไม่ลงวัน เพราะวันที่ไม่อยู่ในช่วงทริป กด ✏️ แก้วันไป–กลับได้</small>' : ''}`, off ? 6000 : 3000);
+    }, '➕ เพิ่มเลย');
+    onSubmit.ro = true; // the only dialog that works on a shared plan
+  }
   async function copyTrip() {
     const t = { ...P.trip, id: uid(), created: Date.now() };
     if (!db) return toast('รอแป๊บนะ แอปกำลังเปิด ลองกดอีกที');
@@ -768,10 +791,10 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
 
   /* ---------------- events ---------------- */
-  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy'];
+  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge'];
   const drop = (list, id) => { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); };
   const ACT = { // return true → save and redraw
-    close, copy: copyTrip, share: shareDlg, edit: editTrip, mclose: closeModal,
+    close, copy: copyTrip, merge: mergeDlg, share: shareDlg, edit: editTrip, mclose: closeModal,
     grab: () => { panel.classList.toggle('tall'); },
     tab: (d) => { P.tab = d.tab; render(true); },
     day: (d) => { P.day = +d.d; render(true); el('.pl-days .on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); },
@@ -838,7 +861,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       render();
       return el(`.pl-chkadd[data-k="${k}"] input`).focus();
     }
-    if (!onSubmit || P.ro) return;
+    if (!onSubmit || (P.ro && !onSubmit.ro)) return;
     const r = await onSubmit(f);
     if (typeof r === 'string') { if (r) toast(r, 3000); return; } // a message means: stay in the dialog
     if (!P) return;
@@ -852,5 +875,5 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
 
   if (location.hash.startsWith('#trip=')) openLink(location.hash);
   addEventListener('hashchange', () => { if (location.hash.startsWith('#trip=')) openLink(location.hash); });
-  return { open, quickSave, pasteLink };
+  return { open, quickSave, pasteLink, openLink };
 })();

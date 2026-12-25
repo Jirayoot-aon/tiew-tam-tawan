@@ -356,7 +356,7 @@ function getPosition() {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('no-geo'));
     navigator.geolocation.getCurrentPosition(
-      (p) => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }),
+      (p) => { res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); hereIs(p.coords.latitude, p.coords.longitude); },
       rej,
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 }
     );
@@ -1352,11 +1352,12 @@ function wmo(code) {
   if (code <= 86) return ['🌨️', 'หิมะ'];
   return ['⛈️', 'พายุฝนฟ้าคะนอง'];
 }
+const weatherAt = (lat, lng) => cached(`wx-${lat.toFixed(2)},${lng.toFixed(2)}`, 30 * 6e4, () => fetchJSON(
+  `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3`));
 async function loadWeather(pin) {
   const el = $('#weather');
   try {
-    const j = await cached(`wx-${pin.lat.toFixed(2)},${pin.lng.toFixed(2)}`, 30 * 6e4, () => fetchJSON(
-      `https://api.open-meteo.com/v1/forecast?latitude=${pin.lat}&longitude=${pin.lng}&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3`));
+    const j = await weatherAt(pin.lat, pin.lng);
     if (!el.isConnected) return;
     const [ic, txt] = wmo(j.current.weather_code);
     const days = ['วันนี้', 'พรุ่งนี้', 'มะรืน'];
@@ -1637,6 +1638,7 @@ let aroundCat = 'food';
 geo.on('trackuserlocationstart', () => { aroundDismissed = false; stopSpin(); });
 geo.on('geolocate', (e) => {
   here = { lat: e.coords.latitude, lng: e.coords.longitude };
+  hereIs(here.lat, here.lng);
   if (aroundDismissed) return;
   if (!current?.around) {
     if (!sheet.classList.contains('hidden')) return; // busy with a pin, the trip book or phrases
@@ -1649,6 +1651,80 @@ geo.on('geolocate', (e) => {
 });
 let aroundTimer = null;
 geo.on('error', () => toast('หาตำแหน่งไม่ได้ — เปิด GPS และอนุญาตตำแหน่งให้เบราว์เซอร์ก่อนนะ', 4000));
+
+/* ---------------- the small line under the search box: village · tambon · amphoe where we are now + temperature ---------------- */
+const HERE_KEY = 'here-info', HERE_EVERY = 5 * 6e4;
+let hereInfo = null, hereBusy = false, hereTried = 0, hereFresh = false; // hereInfo: { lat, lng, parts, all, wx, t }
+try { hereInfo = JSON.parse(localStorage.getItem(HERE_KEY)); } catch { /* bad JSON */ }
+function areaParts(a) { // smallest first
+  const short = (s) => (s || '').replace(/^ตำบล\s*/, 'ต.').replace(/^อำเภอ\s*/, 'อ.').replace(/^จังหวัด\s*/, 'จ.');
+  const uniq = (l) => l.filter((x, i) => x && l.indexOf(x) === i);
+  const small = a.village || a.hamlet || a.neighbourhood;
+  if (a.country_code === 'th') {
+    // inside a city the tambon comes as city_district, and "municipality" is then a neighbour's name
+    const tambon = [a.city_district, a.suburb, a.quarter].find((x) => /^(ตำบล|แขวง)/.test(x || '')) || (a.municipality ? `ตำบล${a.municipality.replace(/^ตำบล/, '')}` : a.town || '');
+    const amphoe = a.county || [a.suburb, a.city_district].find((x) => /^เขต/.test(x || '')) || '';
+    const prov = a.province || a.state || a.city || '';
+    const near = uniq([small, tambon, amphoe].map(short));
+    return { parts: near.length > 1 ? near : uniq([...near, short(prov)]), all: uniq([small, tambon, amphoe, prov]) };
+  }
+  const l = [small, a.quarter, a.suburb || a.city_district || a.borough, a.city || a.town || a.municipality || a.county];
+  return { parts: uniq(l).slice(-3), all: uniq([...l, a.province || a.state, a.country]) };
+}
+const wxNow = (h) => (h?.wx && Date.now() - h.wx.t < 3 * 36e5 ? h.wx : null);
+function paintHere() {
+  const h = hereInfo, w = wxNow(h);
+  $('#hereRow').classList.toggle('old', !!h && !hereFresh);
+  const p = h ? h.parts : ['แตะดูว่าอยู่ที่ไหน']; // a long village name shrinks first, so the tambon and amphoe stay readable
+  $('#hereChip').innerHTML = `📍&nbsp;<span class="s">${esc(p[0] || 'ยังไม่รู้ชื่อแถวนี้')}</span>${p.length > 1 ? `<span>&nbsp;· ${esc(p.slice(1).join(' · '))}</span>` : ''}`;
+  $('#tempChip').classList.toggle('hidden', !w);
+  if (w) $('#tempChip').textContent = `${wmo(w.code)[0]} ${Math.round(w.temp)}°`;
+}
+async function hereIs(lat, lng) { // called with every GPS fix the app gets
+  here = { lat, lng };
+  localStorage.setItem('here-on', '1');
+  const old = hereInfo, moved = !old?.parts.length || distM(old.lat, old.lng, lat, lng) > 250;
+  if (hereBusy || Date.now() - hereTried < 15000 || (hereFresh && !moved && Date.now() - old.t < HERE_EVERY)) return;
+  hereBusy = true;
+  hereTried = Date.now();
+  const [ad, wx] = await Promise.allSettled([
+    moved ? nomiQueued(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat.toFixed(5)}&lon=${lng.toFixed(5)}&zoom=18&accept-language=th,en`) : null,
+    weatherAt(lat, lng)]);
+  hereBusy = false;
+  const v = wx.value, age = v ? Date.now() - (Date.parse(`${v.current.time}Z`) - v.utc_offset_seconds * 1000) : 0, dl = v?.daily;
+  const c = v && age < 3 * 36e5 ? v.current : null, /* offline we may get an old copy: no temperature beats a wrong one */ far = old && distM(old.lat, old.lng, lat, lng) > 20000;
+  const name = !moved ? { parts: old.parts, all: old.all } : ad.value?.address ? areaParts(ad.value.address) : { parts: [], all: [] };
+  hereInfo = { lat, lng, ...name, t: Date.now(),
+    wx: c ? { temp: c.temperature_2m, code: c.weather_code, min: dl.temperature_2m_min[0], max: dl.temperature_2m_max[0], rain: dl.precipitation_probability_max[0], t: Date.now() } : far ? null : wxNow(old) };
+  hereFresh = true;
+  localStorage.setItem(HERE_KEY, JSON.stringify(hereInfo));
+  paintHere();
+}
+function findHere(quiet) { // a coarse fix is enough for a tambon and saves battery
+  return new Promise((res) => {
+    if (!navigator.geolocation) { if (!quiet) toast('เครื่องนี้หาตำแหน่งไม่ได้', 3000); return res(false); }
+    navigator.geolocation.getCurrentPosition((p) => hereIs(p.coords.latitude, p.coords.longitude).then(() => res(true)),
+      () => { if (!quiet) toast('หาตำแหน่งไม่ได้ ลองเปิดสิทธิ์ตำแหน่งให้แอปก่อนนะ', 4000); res(false); },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 6e4 });
+  });
+}
+async function tellHere() { // tap: the full address and today's weather
+  if (!hereFresh) { toast('<span class="spin">📡</span> กำลังดูว่าอยู่ที่ไหน...', 0); if (!(await findHere(false)) && !hereInfo) return; }
+  const h = hereInfo, w = wxNow(h);
+  if (!h) return toast('', 1);
+  toast(`📍 ${esc(h.all.join(' ')) || 'ยังไม่รู้ชื่อแถวนี้ (เน็ตไม่ดี?)'}${w ? `<br>${wmo(w.code)[0]} ${wmo(w.code)[1]} ${Math.round(w.temp)}° · วันนี้ ${Math.round(w.min)}–${Math.round(w.max)}° · ☔ ${w.rain ?? 0}%` : ''}
+    <br><small>${hereFresh ? '' : 'ข้อมูลเดิม '}เมื่อ ${new Date(h.t).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น. · © OpenStreetMap, Open-Meteo</small>`, 6000);
+}
+$('#hereRow').addEventListener('click', tellHere);
+paintHere();
+(async () => { // only look by itself once we have been allowed to, so the first open doesn't start with a permission question
+  let ok = localStorage.getItem('here-on') === '1';
+  if (!ok) { try { ok = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'; } catch { /* not supported */ } }
+  if (ok) findHere(true);
+  const again = () => { if (document.visibilityState === 'visible' && localStorage.getItem('here-on') === '1' && (!hereInfo || Date.now() - hereInfo.t > HERE_EVERY)) findHere(true); };
+  document.addEventListener('visibilitychange', again);
+  setInterval(again, HERE_EVERY);
+})();
 
 function openAround() {
   if (current) current.urls.forEach(URL.revokeObjectURL);

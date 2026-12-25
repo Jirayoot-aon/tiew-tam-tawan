@@ -310,6 +310,17 @@ a.chip { text-decoration: none; color: inherit; display: inline-block; }
 .route-chip { background: var(--mint); pointer-events: auto; font-family: inherit; }
 .route-chip b { margin-left: 4px; }
 
+/* where we are now + temperature: one thin line, above the globe */
+.here-row { display: flex; gap: 6px; max-width: 100%; }
+.here-chip { pointer-events: auto; min-width: 0; background: var(--paper); border: 2px solid var(--ink); border-radius: 999px; padding: 2px 10px;
+  font: 600 12.5px/1.5 'Mali', sans-serif; color: var(--ink); box-shadow: 0 2px 0 var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hereChip { display: flex; }
+#hereChip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#hereChip .s { flex-shrink: 1000; }
+.here-chip.temp { flex: none; background: var(--sky); }
+.here-row.old .here-chip { opacity: .75; }
+.results:not(.hidden) ~ .here-row { display: none; }
+
 /* trip picker under the pin name */
 .trip-pick { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 13px; }
 .trip-pick select, .lang-pick, .exp-form select {

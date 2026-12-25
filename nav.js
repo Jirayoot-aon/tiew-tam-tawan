@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 21;
+const APP_VER = 22;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -263,7 +263,7 @@ const Nav = (() => {
   const n = document.createElement('div');
   n.id = 'news';
   n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
-    <ul><li>📋 เอาร้านจาก Google Maps มาวางได้ ไม่ต้องใช้พิกัด</li><li>👉 ใน Google แตะรหัสแบบ XF5R+8C แล้วกลับมากด 📋</li><li>✈️ ปุ่ม Next Trip / Last Trip อยู่ด้านล่าง</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
+    <ul><li>📍 ใต้ช่องค้นหา บอกหมู่บ้าน ตำบล อำเภอที่อยู่ตอนนี้</li><li>🌤️ ข้างๆ กันคืออุณหภูมิ แตะดูเพิ่มได้</li><li>📋 วางรหัสหรือพิกัดจาก Google Maps ได้</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
     <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');

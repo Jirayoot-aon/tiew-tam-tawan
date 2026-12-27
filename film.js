@@ -12,12 +12,14 @@ const Film = (() => {
   root.className = 'hidden';
   root.innerHTML = `<canvas></canvas><div class="fm-wait"><div class="fm-plane">✈️</div><b></b><i><i></i></i></div>
     <button class="icon fm-x" data-f="close" aria-label="ปิด">✕</button>
-    <div class="fm-end hidden"><div class="row"><button class="ghost" data-f="again">🔁 เล่นอีก</button><button class="primary" data-f="save">💾 เซฟคลิป</button></div><p></p></div>`;
+    <div class="fm-end hidden"><div class="row"><button class="ghost" data-f="again">🔁 เล่นอีก</button><button class="primary" data-f="save">💾 เซฟคลิป</button><button class="ghost" data-f="next"></button></div><p></p></div>`;
   document.body.appendChild(root);
   const $f = (s) => root.querySelector(s), cv = $f('canvas'), ctx = cv.getContext('2d');
   let F = null; // the film that is open
 
   /* ---------------- paths ---------------- */
+  const mercY = (lat) => .5 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / (2 * Math.PI); // 0 = top of the flat world, 1 = bottom
+  const latOf = (y) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
   function pathOf(pts, tol) { // drop points nobody can see, then measure
     let keep = pts;
     if (pts.length > 60) {
@@ -36,7 +38,9 @@ const Film = (() => {
     }
     const cum = [0];
     for (let i = 1; i < keep.length; i++) cum.push(cum[i - 1] + distM(keep[i - 1][1], keep[i - 1][0], keep[i][1], keep[i][0]));
-    return { pts: keep, cum, len: cum[cum.length - 1] || 1 };
+    const my = keep.map((c) => mercY(c[1])), run = [0]; // the same path on the flat map: how far south, and how long so far
+    for (let i = 1; i < keep.length; i++) run.push(run[i - 1] + Math.hypot((keep[i][0] - keep[i - 1][0]) / 360, my[i] - my[i - 1]));
+    return { pts: keep, cum, len: cum[cum.length - 1] || 1, my, run };
   }
   function at(p, f) { // the point at a fraction of the way, and the index just before it
     const want = clamp(f, 0, 1) * p.len;
@@ -57,19 +61,23 @@ const Film = (() => {
     const { legs } = data, acts = [], roads = legs.filter((l) => l.k !== 'air');
     const dayZ = {};
     for (const d of new Set(roads.map((l) => l.d))) dayZ[d] = clamp(zoomFor(boxOf(roads.filter((l) => l.d === d).flatMap((l) => l.pts)), W, H * .6) + .35, 5, 12.5);
-    const budget = clamp(5 + roads.length * .9, 6, 24), weight = roads.reduce((s, l) => s + Math.sqrt(l.m), 0) || 1, dwell = clamp(7 / Math.max(1, roads.length), .15, .45);
+    const n = Math.max(1, roads.length), one = data.oneDay; // a single day has time to look around, a whole trip has to hurry
+    const budget = one ? clamp(4 + n * 2.2, 6, 30) : clamp(5 + n * .9, 6, 24), weight = roads.reduce((s, l) => s + Math.sqrt(l.m), 0) || 1, dwell = one ? clamp(12 / n, .5, 1) : clamp(7 / n, .15, .45);
+    if (!legs.length) for (const [k, dur, z] of [['intro', 2, 12.5], ['rest', 2.4, 13.5]]) acts.push({ k, dur, z, c: data.spot.c, d: data.spot.d, pitch: 35 }); // a day that stays in one place
+    const near = (l) => (one ? clamp(zoomFor(boxOf(l.pts), W, H * .6) + .35, dayZ[l.d], Math.min(dayZ[l.d] + 2.5, 13.5)) : dayZ[l.d]); // short hops from closer by, when there is time for it
     legs.forEach((l, i) => {
       const next = legs[i + 1], air = l.k === 'air';
-      const p = pathOf(l.pts, air ? 0 : 430 / (512 * 2 ** dayZ[l.d]));
-      const z = air ? clamp(Math.log2((40075e3 * W) / (512 * 1.5 * p.len)), 1.1, 5.4) : dayZ[l.d];
+      const p = pathOf(l.pts, air ? 0 : 430 / (512 * 2 ** near(l)));
+      const z = air ? clamp(Math.log2((40075e3 * W) / (512 * 1.5 * p.len)), 1.1, 5.4) : near(l);
       if (!i) acts.push({ k: 'intro', dur: 2, c: l.pts[0], z: air ? z + 1.3 : z, d: l.d, pitch: air ? 0 : 35 });
       acts.push({ k: l.k, l, p, z, d: l.d, dur: air ? clamp(2.6 + p.len / 4e6, 2.8, 5) : clamp((budget * Math.sqrt(l.m)) / weight, .45, 4.5) });
       const up = next?.k === 'air'; // about to take off: get some height first
-      acts.push({ k: 'stop', l, d: l.d, c: l.pts[l.pts.length - 1], dur: up ? .9 : air ? 1 : dwell, pitch: up || !next ? 0 : 35,
-        z: !next ? (air ? z + 1.3 : z) : up ? clamp(Math.log2((40075e3 * W) / (512 * 1.5 * pathOf(next.pts, 0).len)), 1.1, 5.4) + 1.3 : dayZ[next.d] });
+      acts.push({ k: 'stop', up, l, d: l.d, c: l.pts[l.pts.length - 1], dur: up ? .9 : air ? 1 : dwell, pitch: up || !next ? 0 : 35,
+        z: !next ? (air ? z + 1.3 : z) : up ? clamp(Math.log2((40075e3 * W) / (512 * 1.5 * pathOf(next.pts, 0).len)), 1.1, 5.4) + 1.3 : near(next) });
     });
-    const all = (roads.length ? roads : legs).flatMap((l) => l.pts), box = boxOf(all);
-    acts.push({ k: 'outro', dur: 3.4, d: 0, c: box.c, z: clamp(zoomFor(box, W * .78, H * .42), 1.1, 12), pitch: 0 });
+    const all = (roads.length ? roads : legs).flatMap((l) => l.pts), box = boxOf(all.length ? all : [data.spot.c]);
+    const z = clamp(zoomFor(box, W * .78, Math.max(160, H - 430)), 1.1, 12), c = z > 5.5 ? [box.c[0], latOf(mercY(box.c[1]) + 80 / (512 * 2 ** z))] : box.c; // a bit higher up: the numbers cover the lower part
+    acts.push({ k: 'outro', dur: 3.4, d: 0, c, z, pitch: 0 });
     let t = 0;
     for (const a of acts) { a.t0 = t; t += a.dur; }
     return { acts, total: t };
@@ -106,12 +114,23 @@ const Film = (() => {
   }
   const hiddenSide = (c) => { try { return map.transform.isLocationOccluded(new maplibregl.LngLat(c[0], c[1])); } catch { return false; } };
   function line(p, upTo, l, globe) {
-    const pts = upTo >= 1 ? p.pts : [...p.pts.slice(0, at(p, upTo).i + 1), at(p, upTo).c];
+    const tip = upTo < 1 && at(p, upTo), pts = tip ? [...p.pts.slice(0, tip.i + 1), tip.c] : p.pts, S = 512 * 2 ** F.cam.z;
     // only what is on the screen: zoomed in, a flight is tens of thousands of pixels long and its dashes choke the canvas
     const M = 40, x0 = -M, y0 = -M, x1 = F.W + M, y1 = F.H + M, bits = [];
-    let from = null, run = 0, bit = null;
-    for (const c of pts) {
+    let from = null, run = 0, bit = null, py = 0;
+    for (let i = 0; i < pts.length; i++) {
+      let c = pts[i];
+      const y = tip && i > tip.i ? mercY(c[1]) : p.my[i], b4 = pts[i - 1], y4 = py;
+      py = y;
       if (globe && hiddenSide(c)) { from = bit = null; continue; }
+      if (!globe) { // the camera leans north: what lies far behind it would be drawn upside down in front of us, so cut the line there
+        const out = y > F.south, was = i > 0 && y4 > F.south;
+        if (out && (was || !i)) { from = bit = null; continue; }
+        const k = out || was ? (F.south - y4) / (y - y4) : 0, cutAt = k && [b4[0] + (c[0] - b4[0]) * k, latOf(F.south)];
+        if (was) { from = map.project(cutAt); bit = null; }
+        if (out) c = cutAt;
+        run = i ? (p.run[i - 1] + (was ? k * Math.hypot((pts[i][0] - b4[0]) / 360, y - y4) : 0)) * S : 0;
+      }
       const q = map.project(c);
       if (from) {
         const dx = q.x - from.x, dy = q.y - from.y, len = Math.hypot(dx, dy);
@@ -178,7 +197,7 @@ const Film = (() => {
     ctx.restore();
   }
   function marker(s, age, globe) {
-    if (globe && hiddenSide(s.c)) return;
+    if (globe ? hiddenSide(s.c) : mercY(s.c[1]) > F.south) return;
     const q = map.project(s.c), k = age < .35 ? 1 + .5 * Math.sin((age / .35) * Math.PI) : 1, r = (s.no ? 13 : 7) * k;
     ctx.beginPath(); ctx.arc(q.x + 1.5, q.y + 2, r, 0, 7); ctx.fillStyle = INK; ctx.fill();
     ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, 7); ctx.fillStyle = s.no ? s.col : '#fff'; ctx.fill(); ctx.lineWidth = 2.6; ctx.strokeStyle = INK; ctx.stroke();
@@ -206,6 +225,7 @@ const Film = (() => {
     map.jumpTo({ center: [cam.lng, cam.lat], zoom: cam.z, pitch: cam.pitch, bearing: 0 });
     map.redraw(); // now, so that the picture can be copied before the browser clears it
     const globe = cam.z < 5.5;
+    f.south = globe ? Infinity : mercY(cam.lat) + (1.8 * H) / (512 * 2 ** cam.z);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = f.sky; ctx.fillRect(0, 0, cv.width, cv.height);
     if (globe) { ctx.fillStyle = '#fff'; for (const [x, y, r] of f.stars) { ctx.beginPath(); ctx.arc(x * cv.width, y * cv.height, r * f.k, 0, 7); ctx.fill(); } }
@@ -254,7 +274,7 @@ const Film = (() => {
     ctx.restore();
     rr(14, by, bw, 11, 5.5); ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.stroke();
     text('แผนที่ © OpenStreetMap · OpenFreeMap', 16, by + 23, 10, { w: 600, fill: '#fff', edge: 3 });
-    text('☀️ เที่ยวไปตามตะวัน', W - 16, by + 23, 10, { w: 600, fill: '#fff', edge: 3, align: 'right' });
+    if (W >= 350) text('☀️ เที่ยวไปตามตะวัน', W - 16, by + 23, 10, { w: 600, fill: '#fff', edge: 3, align: 'right' });
     if (road > 0 && a.k !== 'outro') { const s = `🛣️ ${Math.round(road / 1000)} กม.`; ctx.font = `700 14px ${FONT}`; const w = ctx.measureText(s).width + 22; card(14, by - 42, w, 30, 13); text(s, 25, by - 26, 14); }
     if (a.k === 'outro') { // the trip in numbers
       const n = data.stats.length, cy = by - 222 + 26 * (1 - smooth(clamp(u * 5, 0, 1))), w = Math.min(W - 28, 420), x0 = (W - w) / 2;
@@ -320,7 +340,7 @@ const Film = (() => {
     f.bottom = parseFloat(getComputedStyle($f('.fm-end')).paddingBottom) || 0; // the safe area below
     try { f.data = await prepare(say, () => F !== f); } catch { f.data = null; }
     if (F !== f) return;
-    if (!f.data?.legs.length) { close(); return void toast('ยังไม่มีเส้นทางให้เล่น ใส่ที่เที่ยวลงวันก่อนนะ', 3000); }
+    if (!f.data?.legs.length && !f.data?.spot) { close(); return void toast('ยังไม่มีเส้นทางให้เล่น ใส่ที่เที่ยวลงวันก่อนนะ', 3000); }
     const box = map.getContainer();
     f.W = box.clientWidth; f.H = box.clientHeight;
     let k = 720 / Math.min(f.W, f.H);
@@ -339,12 +359,13 @@ const Film = (() => {
     f.open = abroad ? clamp(first.z, 1.3, 1.8) : Math.max(1.3, first.z - 3); // a trip near home needs no globe
     const spots = [{ c: first.c, z: f.open, pitch: 0 }];
     if (!abroad) spots.push({ c: first.c, z: first.z - 1.5, pitch: 0 });
-    for (const a of f.acts) {
+    f.acts.forEach((a, i) => {
+      if (a.up) spots.push({ c: a.c, z: (a.z + f.acts[i - 1].z) / 2, pitch: 0 }, look(a, 1)); // the climb before a flight goes through every size of map in a second
       if (a.k === 'air') spots.push(look(a, 0), look(a, .3), look(a, .55), look(a, 1));
-      else if (a.p && !days.has(a.d)) { days.add(a.d); spots.push(look(a, 0)); }
+      else if (a.p && (f.data.oneDay || !days.has(a.d))) { days.add(a.d); spots.push(look(a, 0)); }
       if (a.p && a.k !== 'air' && a.dur > 1.2) spots.push(look(a, .55));
-      if (a.k === 'outro') spots.push(look(a, 1));
-    }
+      if (a.k === 'outro' || a.k === 'rest') spots.push(look(a, 1));
+    });
     const until = Date.now() + 11000, list = spots.slice(0, 26);
     for (let i = 0; i < list.length && Date.now() < until; i++) {
       say('กำลังเตรียมแผนที่...', i / list.length);
@@ -385,6 +406,8 @@ const Film = (() => {
       if (F !== f) return;
     }
     $f('[data-f=save]').classList.toggle('hidden', !f.file);
+    $f('[data-f=next]').classList.toggle('hidden', !f.data.next);
+    $f('[data-f=next]').textContent = f.data.next?.label || '';
     $f('.fm-end p').textContent = !f.file ? 'เครื่องนี้อัดคลิปในแอปไม่ได้ ใช้อัดหน้าจอแล้วกดเล่นอีกทีแทนได้'
       : matchMedia('(pointer: coarse)').matches ? `คลิป ${sec} วินาที · กดเซฟแล้วเลือก “บันทึกวิดีโอ”` : `คลิป ${sec} วินาที · ${(f.file.size / 1e6).toFixed(1)} MB`;
     $f('.fm-end').classList.remove('hidden');
@@ -408,6 +431,7 @@ const Film = (() => {
     if (a === 'close') close();
     else if (a === 'save') save();
     else if (a === 'again' && F) run(F);
+    else if (a === 'next' && F) { const { go } = F.data.next; close(); go(); }
   });
   document.addEventListener('visibilitychange', () => { // the film stands still while the app is away, so the clip must too
     const r = F?.rec;

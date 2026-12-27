@@ -138,6 +138,18 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .pl-play, #plan .pl-playw { display: none; }
 .pl-panel.on-map.can-play .pl-play { display: block; position: absolute; left: 12px; top: -50px; font-size: 14px; font-weight: 700; padding: 6px 14px; background: var(--coral); color: #fff; text-shadow: 1px 1px 0 var(--ink); }
 
+/* which film: the whole trip or one day */
+.pl-film { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: color-mix(in srgb, var(--c, #fff) 16%, #fff); border: 2.5px solid var(--ink); border-radius: 16px; box-shadow: var(--pop-s); padding: 8px 12px; margin-bottom: 9px; }
+.pl-film.all { background: var(--coral); color: #fff; }
+.pl-film.on { background: color-mix(in srgb, var(--c) 45%, #fff); }
+.pl-film:disabled { opacity: .45; box-shadow: none; }
+.pl-film > span:nth-child(2) { flex: 1; min-width: 0; }
+.pl-film b { display: block; font-size: 15px; line-height: 1.35; }
+.pl-film small { display: block; color: var(--muted); }
+.pl-film.all b { text-shadow: 1px 1px 0 var(--ink); }
+.pl-film.all small { color: var(--ink); }
+.pl-film > i { flex: none; font-style: normal; font-size: 17px; }
+
 /* the film of the trip (film.js) */
 #film { position: fixed; inset: 0; z-index: 40; background: radial-gradient(circle at 50% 42%, #4b3fa8 0%, #2a2275 45%, #1b1446 100%); }
 #film canvas { position: absolute; inset: 0; width: 100%; height: 100%; visibility: hidden; }
@@ -149,8 +161,9 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .fm-plane { font-size: 46px; animation: pl-hop 1s ease-in-out infinite; }
 #film .fm-x { position: absolute; right: 12px; top: calc(14px + var(--safe-t)); width: 44px; height: 44px; font-size: 17px; }
 .fm-end { position: absolute; left: 0; right: 0; bottom: 56px; padding: 0 14px var(--safe-b); text-align: center; }
-.fm-end .row { justify-content: center; }
-.fm-end button { font-size: 16px; padding: 11px 18px; }
+.fm-end .row { justify-content: center; flex-wrap: nowrap; gap: 8px; }
+.fm-end button { font-size: 15px; padding: 11px 12px; white-space: nowrap; }
+@media (max-width: 374px) { .fm-end .row { gap: 6px; } .fm-end button { font-size: 13px; padding: 11px 8px; } }
 .fm-end p { display: inline-block; margin: 10px 0 0; padding: 3px 12px; font-size: 12.5px; font-weight: 600; background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; }
 .pl-body { position: relative; }
 .pl-sum { background: var(--paper); border: 2.5px solid var(--ink); border-left: 10px solid var(--c); border-radius: 16px; box-shadow: var(--pop-s); padding: 8px 11px 9px; margin-bottom: 11px; }

@@ -506,11 +506,12 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         ${sleep.map((b) => `<div class="pl-stop pl-zz"><span>🌙 นอนที่ ${esc(b.name || 'ที่พัก')}</span></div>`).join('')}</section>`;
     };
     return `<div class="pl-days">${btn('focus', '<small>ดู</small><b>🗺️</b><small>ทั้งทริป</small>', P.focus ? '' : 'on', 'data-d="0" style="--c:#ffd84d"')}${chips}</div>
-      ${stops.length ? btn('play', '▶ เล่นทริป', 'primary pl-wide pl-playw') : ''}
+      ${stops.length ? btn('play', '▶ เล่นทริป', 'primary pl-wide pl-playw') : ''}${stops.some((s) => s.x) ? btn('poster', '🖼️ เซฟแผนทั้งทริปเป็นรูป', 'ghost pl-wide pl-poster') : ''}
       <div class="pl-stats pl-3"><div class="pl-stat" style="--c:#7be0b5"><small>ระยะทางรวม</small><b>${tot.m ? `${tot.m < 1e5 ? (tot.m / 1000).toFixed(1) : Math.round(tot.m / 1000)} กม.` : '–'}</b></div><div class="pl-stat" style="--c:#8fd3ff"><small>เวลาบนถนน</small><b>${tot.s ? fmtS(tot.s).replace(' นาที', ' น.') : '–'}</b></div><div class="pl-stat" style="--c:#ffb9a3"><small>แวะ${air ? ` · บิน ${air}` : ''}</small><b>${p.places.length - loose} ที่</b></div></div>
       ${Array.from({ length: n }, (_, i) => dayCard(i + 1)).join('')}
       ${loose ? `<p class="muted">⭐ อีก ${loose} ที่ยังไม่ลงวัน ดูได้ใน “รายการที่เก็บ”</p>` : ''}`;
-  }  function vPlaces() {
+  }
+  function vPlaces() {
     const { plan: p, ro } = P, saved = placesOf(p, 0), n = nDays(p);
     P.pview ||= p.places.some((x) => x.day) && n ? 'sum' : 'list';
     if (P.pview === 'sum' && n) return viewSeg() + vSum();
@@ -784,6 +785,35 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         stats: [day ? ['🗓️', `วันที่ ${day}`, fmt(date)] : ['🗓️', String(n), 'วัน'], ...(km >= .1 ? [['🛣️', km < 10 ? km.toFixed(1) : String(Math.round(km)), 'กม.']] : []), ...(been ? [['📍', String(been), 'ที่']] : []), ...(air ? [['✈️', String(air), 'เที่ยวบิน']] : [])],
       };
     }, () => { if (P) { clearMap(); drawMap(); } });
+  }
+
+  /* ---- the whole plan as one picture (poster.js draws it) ---- */
+  function savePoster() {
+    const { plan: p, trip, ro } = P, n = nDays(p), t0 = Date.now(), days = Array.from({ length: n }, (_, i) => i + 1);
+    Poster.open(async (say, gone) => {
+      const runs = runsOf(chain(p).legs), left = () => runs.filter((r) => !ROADS[r.key] && !roadFail.has(r.key)).length, all = left();
+      if (all && !runs.every((r) => view?.runs.some((q) => q.key === r.key))) loadRoads(runs);
+      while (left() && !gone() && Date.now() - t0 < 30000) { say(`กำลังหาเส้นทางถนน ${all - left()}/${all}`, .1 * (1 - left() / all)); await new Promise((r) => setTimeout(r, 250)); }
+      if (gone()) return null;
+      const { stops, legs } = chain(p), uniq = (l) => l.filter((x, i) => x && x !== l[i - 1]), km = (m) => (m >= 1e5 ? `${Math.round(m / 1000).toLocaleString('en-US')} กม.` : m ? fmtDist(m) : ''), tot = sumLegs(legs), towns = uniq(days.flatMap((d) => placesOf(p, d).map((x) => x.city)));
+      return {
+        name: trip.name, sub: n > 1 ? `${n} วัน ${n - 1} คืน` : '1 วัน', dates: `${n > 1 ? `${fmt(p.start)} – ` : ''}${fmt(p.end, { day: 'numeric', month: 'short', year: 'numeric' })}`, file: `plan-${p.start}`,
+        cities: towns.length > 10 ? [...new Set(towns)] : towns, total: tot.m ? { km: km(tot.m), time: fmtS(tot.s) } : null,
+        legs: filmLegs(p).legs,
+        stops: stops.map((s) => ({ c: [s.lng, s.lat], d: s.d, air: !!s.air, no: s.x ? s.no : 0, name: s.x ? s.x.name : `สนามบิน${AIR[s.air].name}`, city: s.x?.city, cc: s.x?.cc, icon: s.x?.icon,
+          own: s.x && !ro ? async () => (await photosOf(shotKey(s.x)))[0]?.thumb : null })),
+        days: days.map((d) => {
+          const date = addDays(p.start, d - 1), t = sumLegs(legs.filter((g) => g.d === d)), items = [], at = stops.filter((s) => s.d === d);
+          at.forEach((s, i) => {
+            if (s.x) items.push({ no: s.no, t: s.x.name });
+            else if (s.b) items.push({ ic: '✈️', t: `${s.b.from} → ${s.b.to}${s.b.dep && s.b.arr ? ` ${s.b.dep}–${s.b.arr}` : ''}` });
+            else if (!at[i + 1]?.b) items.push({ ic: '✈️', t: `ออกจากสนามบิน${AIR[s.air].name}` }); // lands on another day
+          });
+          for (const x of placesOf(p, d)) if (!hasPos(x)) items.push({ t: x.name });
+          return { d, c: dayColor(d), date: fmtW(date), title: uniq(placesOf(p, d).map((x) => x.city)).slice(0, 4).join(' → '), items, stay: [...new Set(staysOn(p, date).map((b) => b.name).filter(Boolean))].join(' / '), km: km(t.m), time: t.m ? fmtS(t.s) : '', kmTxt: km(t.m) };
+        }),
+      };
+    });
   }
 
   /* ---------------- dialogs ---------------- */
@@ -1397,7 +1427,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
 
   /* ---------------- events ---------------- */
-  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge', 'pview', 'focus', 'low', 'play', 'film'];
+  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge', 'pview', 'focus', 'low', 'play', 'film', 'poster'];
   const drop = (list, id) => { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); };
   const ACT = { // return true → save and redraw
     close, copy: copyTrip, merge: mergeDlg, share: shareDlg, edit: editTrip, mclose: closeModal,
@@ -1405,6 +1435,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     low: () => { panel.classList.toggle('low'); panel.classList.remove('tall'); box.scrollTop = 0; focusMap(); }, // the map (almost) full screen
     play: askPlay,
     film: (d) => { closeModal(); playTrip(+d.d); },
+    poster: savePoster,
     pview: (d) => { P.pview = d.k; P.focus = 0; render(true); focusMap(); },
     focus: (d) => {
       P.focus = +d.d === P.focus ? 0 : +d.d;

@@ -418,6 +418,7 @@ async function createPin(lat, lng, knownName, opts = {}) {
   toast(photos ? `ปักหมุดพร้อมรูป ${photos.length} รูปแล้ว 📍` : 'ปักหมุดแล้ว 📍');
   map.flyTo({ center: [lng, lat], zoom: 15, speed: 1.4 });
   openPin(pin.id);
+  Plan.joinPlan(pin, { taken: photos?.find((p) => p.taken)?.taken }).catch(() => {});
   return pin;
 }
 
@@ -1053,6 +1054,7 @@ async function openPin(id) {
       </div>
       <button class="icon" data-act="close" aria-label="ปิด">✕</button>
     </div>
+    <div id="pinPlan"></div>
 
     <h3>📷 รูปของเรา <small id="photoCount"></small></h3>
     <div class="photos" id="photos"></div>
@@ -1102,6 +1104,7 @@ async function openPin(id) {
     <button class="danger" data-act="delete">ลบหมุดนี้</button>`;
   renderPhotos();
   renderExpenses();
+  Plan.pinRow(pin);
   showSheet();
   loadCurrency(pin.cc);
   loadWeather(pin);
@@ -1110,6 +1113,7 @@ async function openPin(id) {
   $('#pinName').addEventListener('change', async (e) => {
     pin.name = e.target.value.trim() || 'สถานที่ไม่มีชื่อ';
     await dbPut('pins', pin);
+    Plan.pinRenamed(pin);
   });
   $('#pinNote').addEventListener('change', async (e) => {
     pin.note = e.target.value;
@@ -1125,8 +1129,10 @@ async function openPin(id) {
       e.target.querySelector('option[value="__new"]').insertAdjacentHTML('beforebegin', `<option value="${t.id}">${esc(t.name)}</option>`);
       e.target.value = tripId;
     }
+    if (tripId !== pin.tripId) await Plan.dropPin(pin); // it is not part of that trip's plan any more
     pin.tripId = tripId;
     await dbPut('pins', pin);
+    Plan.pinRow(pin);
     const into = tripId && await dbGet('trips', tripId), live = into && !tripEnded(into); // an old pin put into a finished trip must not pull new pins along
     if (live) activeTrip.set(tripId);
     updateCount();
@@ -1155,6 +1161,7 @@ body.addEventListener('click', async (e) => {
   if (act === 'close') closeSheet();
   if (act === 'delete') deletePin();
   if (act === 'addExp') addExpense();
+  if (act === 'turn') Plan.openTurn(current.pin);
   if (act === 'closeAround') { aroundDismissed = true; closeSheet(); }
   if (act === 'pinHere' && here) createPin(here.lat, here.lng);
   if (act === 'ghostHere') Game.checkIn();
@@ -1173,9 +1180,10 @@ body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target.id 
 
 async function deletePin() {
   const { pin, photos } = current;
-  if (!confirm(`ลบ “${pin.name}” และรูป ${photos.length} รูปในหมุดนี้? (กู้คืนไม่ได้)`)) return;
+  if (!confirm(`ลบ “${pin.name}” และรูป ${photos.length} รูปในหมุดนี้?${await Plan.addedBy(pin) ? ' ที่นี่ในแผนก็จะหายไปด้วย' : ''} (กู้คืนไม่ได้)`)) return;
   for (const p of photos) await dbDel('photos', p.id);
   for (const x of await expensesOf(pin.id)) await dbDel('expenses', x.id);
+  await Plan.dropPin(pin);
   await dbDel('pins', pin.id);
   pinMarkers.get(pin.id)?.remove();
   pinMarkers.delete(pin.id);

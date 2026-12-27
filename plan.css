@@ -128,6 +128,20 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 #arrived .row button { flex: 1 1 auto; padding: 9px 5px; font-size: 14px; white-space: nowrap; }
 #arrived .icon { position: absolute; right: 9px; top: 9px; width: 36px; height: 36px; padding: 0; display: grid; place-items: center; }
 
+/* a pin made outside the plan: which day, which turn */
+#turn { position: fixed; z-index: 21; }
+#turn .muted { margin: 0 0 8px; }
+#turn .pl-dh { position: sticky; top: -14px; z-index: 1; margin: -14px -16px 4px; padding: 14px 16px 6px; background: var(--cream); }
+#pinPlan { margin-top: 8px; }
+.tn-row { display: flex; align-items: center; gap: 10px; background: var(--paper); border: 2px solid var(--ink); border-radius: 14px; padding: 6px 10px; margin-bottom: 7px; font-size: 15px; line-height: 1.35; }
+.tn-row > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.tn-row.me { background: var(--sun); border-width: 3px; box-shadow: var(--pop-s); font-weight: 700; }
+.tn-slot { display: block; width: 100%; min-height: 40px; margin-bottom: 7px; padding: 7px 10px; border: 2.5px dashed var(--ink); border-radius: 14px; background: color-mix(in srgb, var(--mint) 35%, #fff); font-size: 14px; font-weight: 600; }
+.tn-near { background: #e6f5ff; border: 2px solid var(--ink); border-radius: 14px; padding: 8px 11px 10px; margin-bottom: 10px; display: grid; gap: 7px; justify-items: start; font-size: 14px; }
+.tn-near .chip { max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.tn-end { position: sticky; bottom: calc(-18px - var(--safe-b)); margin: 0 -16px !important; padding: 10px 16px 4px; background: var(--cream); flex-wrap: nowrap; }
+.tn-end button { flex: 1; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
+
 /* the summary, and the map in (almost) full screen */
 .pl-panel.on-map.low { top: calc(100% - var(--nav) - 178px); }
 .pl-full { display: none; }

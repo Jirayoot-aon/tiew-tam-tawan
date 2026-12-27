@@ -798,7 +798,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   const inp = (name, v, attrs = '') => `<input name="${name}" value="${esc(v ?? '')}" ${attrs}>`;
   const curs = () => [...new Set(['THB', currencyOf(mainCC(P.plan)) || 'JPY', 'JPY', 'USD', 'EUR'])];
   const curSel = (v) => `<select name="currency">${[...new Set([v || 'THB', ...curs()])].map((c) => `<option ${c === (v || 'THB') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
-  const daySel = (v, none) => `<select name="day"><option value="0">${none}</option>${Array.from({ length: nDays(P.plan) }, (_, i) => i + 1).map((d) => `<option value="${d}" ${d === v ? 'selected' : ''}>วันที่ ${d} · ${fmtW(addDays(P.plan.start, d - 1))}</option>`).join('')}</select>`;
+  const daySel = (v, none, p = P.plan) => `<select name="day">${none ? `<option value="0">${none}</option>` : ''}${Array.from({ length: nDays(p) }, (_, i) => i + 1).map((d) => `<option value="${d}" ${d === v ? 'selected' : ''}>วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}</option>`).join('')}</select>`;
   const money = (x) => `<div class="pl-2">${F('ราคา (ไม่ใส่ก็ได้)', inp('amount', x.amount || '', 'type="number" inputmode="decimal" min="0" step="any"'))}${F('สกุลเงิน', curSel(x.currency))}</div>`;
   const num = (v) => { const n = parseFloat(v); return n > 0 && n < 1e9 ? n : 0; };
 
@@ -907,7 +907,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   const placeIn = (t, id) => t?.plan.places.find((q) => q.id === id);
   async function patchPlace(tripId, placeId, fn) {
     const t = await tripOf(tripId), x = placeIn(t, placeId);
-    if (x) { fn(x); await dbPut('trips', t); }
+    if (x) { fn(x, t.plan); await dbPut('trips', t); }
   }
   async function refresh(tripId) {
     if (!liveTrip(tripId)) return;
@@ -921,15 +921,15 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (!x || !hasPos(x)) return null;
     if (x.pinId) return { pin: await dbGet('pins', x.pinId), fresh: false };
     // the same hotel two nights in a row, or a spot pinned by hand a moment ago: one pin is enough
-    const same = (p) => p.tripId === tripId && bare(p.name) === bare(x.name) && distM(p.lat, p.lng, x.lat, x.lng) < 300;
-    const key = shotKey(x), old = (await dbAll('pins')).find(same);
+    const key = shotKey(x), old = (await dbAll('pins')).find((p) => p.tripId === tripId && alike(x, p));
     const pin = old || await createPin(x.lat, x.lng, x.name, { id: key, tripId, created, known: { cc: x.cc || '', area: x.city || '' } });
-    if (old) {
-      for (const ph of await photosOf(key)) await dbPut('photos', { ...ph, pinId: old.id });
-      await addPinMarker(old);
-      markVisited(old);
-    }
-    await patchPlace(tripId, placeId, (q) => { q.pinId = pin.id; });
+    if (old) await linkPin(tripId, placeId, old);
+    const born = await bornOf(), ms = created || Date.now();
+    await patchPlace(tripId, placeId, (q, p) => {
+      q.pinId = pin.id;
+      const d = !q.day && dayOf(p, localDay(ms)); // kept without a day until now: this is its day
+      if (d) putAt(p, q, d, turnAt(p, d, ms, born));
+    });
     return { pin, fresh: !old };
   }
 
@@ -1016,9 +1016,9 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       for (const { id } of on) {
         const t = await tripOf(id), x = t && placeAt(t.plan, c.latitude, c.longitude, c.accuracy);
         if (!x) continue;
-        const r = await pinPlace(id, x.id);
+        const loose = !x.day, r = await pinPlace(id, x.id);
         await refresh(id);
-        if (r?.fresh) showArrived(id, x);
+        if (r?.fresh) showArrived(id, x, loose && dayOf(t.plan, today()));
         return;
       }
     } finally { looking = false; }
@@ -1030,9 +1030,9 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   document.body.appendChild(card);
   let cardFor = null, cardTimer;
   function hideArrived() { card.classList.add('hidden'); cardFor = null; clearTimeout(cardTimer); }
-  function showArrived(tripId, x) {
-    cardFor = { tripId, placeId: x.id };
-    card.innerHTML = `<button class="icon" data-ar="close" aria-label="ปิด">✕</button><b>🎉 ถึง ${esc(x.name)} แล้ว</b><p>ปักหมุดให้แล้ว เก็บรูปไว้เลยไหม</p>
+  function showArrived(tripId, x, put) { // put: the day it was given just now
+    cardFor = { tripId, placeId: x.id, put };
+    card.innerHTML = `<button class="icon" data-ar="close" aria-label="ปิด">✕</button><b>🎉 ถึง ${esc(x.name)} แล้ว</b><p>${put ? `ปักหมุดและใส่ในวันที่ ${put} ให้แล้ว` : 'ปักหมุดให้แล้ว'} เก็บรูปไว้เลยไหม</p>
       <div class="row"><button class="primary" data-ar="shoot">📷 เพิ่มรูป</button><button class="ghost" data-ar="open">📍 เปิดหมุด</button><button class="ghost" data-ar="undo">ยังไม่ถึง</button></div>`;
     card.classList.remove('hidden');
     clearTimeout(cardTimer);
@@ -1048,7 +1048,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (!id) return;
     if (a === 'open') { if (P) hide(); const pin = await dbGet('pins', id); map.jumpTo({ center: [pin.lng, pin.lat], zoom: 15 }); return openPin(id); }
     quietUntil = Date.now() + 20 * 60e3; // wrong guess: don't try the neighbours right away
-    await patchPlace(to.tripId, to.placeId, (q) => { delete q.pinId; q.noAuto = true; });
+    await patchPlace(to.tripId, to.placeId, (q) => { delete q.pinId; q.noAuto = true; if (to.put) q.day = 0; });
     await dbDel('pins', id);
     pinMarkers.get(id)?.remove();
     pinMarkers.delete(id);
@@ -1074,6 +1074,152 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const i = a.indexOf(x), j = a.indexOf(y);
     [a[i], a[j]] = [a[j], a[i]];
   }
+
+  /* ---------------- pinned somewhere that was not in the plan: it joins that day by itself, and its turn can be chosen ---------------- */
+  const alike = (a, b) => bare(a.name) === bare(b.name) && (!hasPos(a) || distM(a.lat, a.lng, b.lat, b.lng) < 300);
+  const inPlan = (t, pinId) => t?.plan?.places.find((x) => x.pinId === pinId); // t may be '' for a pin of no trip
+  const bornOf = async () => new Map((await dbAll('pins')).map((q) => [q.id, q.created]));
+  function putAt(p, x, day, at) { // at: its turn among the places of that day, 0 = first
+    drop(p.places, x.id);
+    const l = placesOf(p, day), a = p.places;
+    x.day = day;
+    a.splice(l[at] ? a.indexOf(l[at]) : l.length ? a.indexOf(l.at(-1)) + 1 : a.length, 0, x);
+  }
+  function turnAt(p, day, ms, born) { // after everything already visited, or due, by then
+    const l = placesOf(p, day), date = addDays(p.start, day - 1), clock = new Date(ms).toTimeString().slice(0, 5);
+    if (localDay(ms) !== date) return l.length;
+    const thatDay = (x) => born.has(x.pinId) && localDay(born.get(x.pinId)) === date;
+    let at = l.length;
+    while (at && !(thatDay(l[at - 1]) ? born.get(l[at - 1].pinId) <= ms : !l[at - 1].pinId && l[at - 1].time && l[at - 1].time <= clock)) at--;
+    if (!at) while (l[at]?.pinId && !thatDay(l[at])) at++; // the hotel we woke up in
+    return at;
+  }
+  async function linkPin(tripId, placeId, pin) { // this pin is that planned place: photos waiting there become its photos
+    const x = placeIn(await tripOf(tripId), placeId), l = x && !x.pinId ? await photosOf(shotKey(x)) : [];
+    for (const ph of l) await dbPut('photos', { ...ph, pinId: pin.id });
+    await patchPlace(tripId, placeId, (q) => { q.pinId = pin.id; if (!hasPos(q)) Object.assign(q, { lat: pin.lat, lng: pin.lng }); });
+    await addPinMarker(pin);
+    markVisited(pin);
+    if (l.length && current?.pin?.id === pin.id) openPin(pin.id);
+  }
+  async function joinPlan(pin, { taken, asked } = {}) { // asked: with the button on the pin, so also for a day outside the trip
+    if (!pin.tripId) return;
+    const born = await bornOf(), ms = taken || pin.created, t = await tripOf(pin.tripId), p = t?.plan;
+    if (!p || inPlan(t, pin.id)) return;
+    const day = dayOf(p, localDay(ms)) || (asked && nDays(p) ? dayOf(p, today()) || 1 : 0);
+    if (!day) return;
+    const twins = p.places.filter((x) => alike(x, pin)), free = twins.filter((x) => !x.pinId);
+    if (!asked && twins.some((x) => x.pinId && x.day === day)) return; // already ticked off today
+    let x = free.find((q) => q.day === day) || free.find((q) => !q.day) || free[0], ask = true, near = [];
+    if (x) { // it was in the plan after all
+      ask = !x.day;
+      if (ask) { putAt(p, x, day, turnAt(p, day, ms, born)); await dbPut('trips', t); }
+      await linkPin(t.id, x.id, pin);
+      if (!ask) toast(`ปักหมุดแล้ว 📍 ที่นี่อยู่ในแผนวันที่ ${x.day} ติ๊ก ✅ ให้แล้ว`, 3500);
+    } else {
+      near = p.places.filter((q) => hasPos(q) && !q.pinId).map((q) => ({ id: q.id, m: distM(pin.lat, pin.lng, q.lat, q.lng), on: q.day === day })).filter((q) => q.m <= (q.on ? 200 : 80)).sort((a, b) => a.m - b.m).slice(0, 2).map((q) => q.id);
+      x = { id: uid(), name: pin.name, lat: pin.lat, lng: pin.lng, cc: pin.cc || '', city: pin.area || '', sub: [pin.road, pin.area].filter(Boolean).join(', '), icon: '📍', day: 0, time: '', note: '', pinId: pin.id, byPin: true };
+      putAt(p, x, day, turnAt(p, day, ms, born));
+      await dbPut('trips', t);
+    }
+    await refresh(t.id);
+    pinRow(pin);
+    if (!ask) return;
+    if (asked || near.length || placesOf(p, day).length > 1) return showTurn({ tripId: t.id, id: x.id, pinId: pin.id, fresh: true, near });
+    toast(`ปักหมุดแล้ว 📍 และใส่ในแผนวันที่ ${day} ให้แล้ว`, 3000);
+  }
+  async function dropPin(pin) { // the pin is going away: so does the place that was only there because of it
+    const t = pin.tripId && await tripOf(pin.tripId), x = inPlan(t, pin.id);
+    if (!x?.byPin) return;
+    drop(t.plan.places, x.id);
+    await dbPut('trips', t);
+  }
+  const addedBy = async (pin) => !!(pin.tripId && inPlan(await tripOf(pin.tripId), pin.id)?.byPin);
+  async function pinRenamed(pin) {
+    const x = pin.tripId && inPlan(await tripOf(pin.tripId), pin.id);
+    if (x?.byPin) await patchPlace(pin.tripId, x.id, (q) => { q.name = pin.name; });
+  }
+  const turnNo = (p, x) => placesOf(p, x.day).filter(hasPos).indexOf(x) + 1;
+  async function pinRow(pin) { // on the pin itself: where it stands in the plan
+    const t = pin.tripId && await tripOf(pin.tripId), x = inPlan(t, pin.id), w = $('#pinPlan');
+    if (!w || current?.pin?.id !== pin.id) return;
+    w.innerHTML = !t || !nDays(t.plan) ? '' : `<button class="chip" data-act="turn">${x?.day ? `🗓️ แผนวันที่ ${x.day} · ลำดับที่ ${turnNo(t.plan, x)} <u>เปลี่ยน</u>` : '➕ ใส่ในแผนทริปนี้'}</button>`;
+  }
+
+  /* ---- choosing the turn ---- */
+  const turnEl = document.createElement('div');
+  turnEl.id = 'turn';
+  turnEl.className = 'pl-modal hidden';
+  turnEl.innerHTML = '<div class="pl-dlg"></div>';
+  document.body.appendChild(turnEl);
+  let turn = null; // { tripId, id, pinId, fresh, near } while it is open
+  async function openTurn(pin) {
+    const x = pin.tripId && inPlan(await tripOf(pin.tripId), pin.id);
+    if (x?.day) return showTurn({ tripId: pin.tripId, id: x.id, pinId: pin.id, near: [] });
+    if (!x) return joinPlan(pin, { asked: true });
+    await patchPlace(pin.tripId, x.id, (q, p) => putAt(p, q, dayOf(p, localDay(pin.created)) || dayOf(p, today()) || 1, 1e9)); // kept without a day
+    showTurn({ tripId: pin.tripId, id: x.id, pinId: pin.id, fresh: true, near: [] });
+  }
+  async function showTurn(o) {
+    turn = o;
+    await drawTurn();
+    if (!turn) return;
+    turnEl.classList.remove('hidden');
+    turnEl.firstChild.scrollTop = 0;
+    if (!o.near.length) turnEl.querySelector('.me').scrollIntoView({ block: 'center' }); // the question at the top comes first
+  }
+  async function drawTurn() {
+    const t = await tripOf(turn.tripId), p = t?.plan, x = placeIn(t, turn.id);
+    if (!x) return hideTurn();
+    const l = placesOf(p, x.day), me = l.indexOf(x), rest = l.filter((q) => q !== x), c = dayColor(x.day);
+    const line = (q, no) => `<div class="tn-row ${q === x ? 'me' : ''}">${badge(no, c)}<span>${q.time ? `<i class="pl-time">${esc(q.time)}</i> ` : ''}${esc(q.name)}${q.pinId ? ' ✅' : ''}</span></div>`;
+    let k = 0, list = '';
+    for (let i = 0; i <= rest.length; i++) {
+      list += i === me ? line(x, k + 1) : `<button type="button" class="tn-slot" data-tn="at" data-i="${i}">＋ ย้ายมาตรงนี้ เป็นลำดับที่ ${k + 1}</button>`;
+      const q = rest[i];
+      if (q) list += line(q, hasPos(q) ? ++k + (i >= me ? 1 : 0) : '–');
+    }
+    const near = turn.near.map((id) => placeIn(t, id)).filter((q) => q && !q.pinId);
+    turnEl.firstChild.innerHTML = `<div class="pl-dh"><b>${turn.fresh ? '🗓️ ใส่ในแผนให้แล้ว' : '🗓️ ลำดับในแผน'}</b><button type="button" class="icon" data-tn="close" aria-label="ปิด">✕</button></div>
+      ${near.length ? `<div class="tn-near"><b>หรือที่นี่คือที่ในแผนอยู่แล้ว?</b>${near.map((q) => `<button type="button" class="chip" data-tn="is" data-id="${esc(q.id)}">✅ ใช่ คือ ${esc(q.name)}</button>`).join('')}</div>` : ''}
+      ${F('ไปวันไหน', daySel(x.day, '', p))}
+      <p class="muted">${rest.length ? 'อยากให้อยู่ลำดับไหน แตะช่อง ＋ ตรงนั้นได้เลย' : 'วันนี้ในแผนมีที่นี่ที่เดียว'}</p>
+      ${list}
+      <div class="row tn-end"><button type="button" class="primary" data-tn="close">เสร็จแล้ว ✓</button>${x.byPin ? '<button type="button" class="ghost" data-tn="off">ไม่ใส่ในแผน</button>' : ''}</div>`;
+  }
+  function hideTurn() { turn = null; turnEl.classList.add('hidden'); }
+  async function turnDone(tripId, pinId) { // redraw whatever shows this place
+    await refresh(tripId);
+    const pin = await dbGet('pins', pinId);
+    if (pin) pinRow(pin);
+  }
+  turnEl.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-tn]'), a = e.target === turnEl ? 'close' : b?.dataset.tn;
+    if (!a || !turn || turn.busy) return;
+    if (a === 'close') return hideTurn();
+    const { tripId, id, pinId } = turn;
+    turn.busy = true;
+    if (a === 'at') { await patchPlace(tripId, id, (q, p) => putAt(p, q, q.day, +b.dataset.i)); await drawTurn(); if (turn) turn.busy = false; }
+    else {
+      const pin = await dbGet('pins', pinId), day = placeIn(await tripOf(tripId), id)?.day;
+      if (pin) await dropPin(pin);
+      hideTurn();
+      if (a === 'is' && pin) {
+        const born = await bornOf();
+        await linkPin(tripId, b.dataset.id, pin);
+        await patchPlace(tripId, b.dataset.id, (q, p) => { if (!q.day && day) putAt(p, q, day, turnAt(p, day, pin.created, born)); });
+        toast('ติ๊ก ✅ ในแผนให้แล้ว');
+      } else toast('ไม่ใส่ในแผนแล้ว หมุดยังอยู่เหมือนเดิม', 3000);
+    }
+    await turnDone(tripId, pinId);
+  });
+  turnEl.addEventListener('change', async (e) => {
+    if (e.target.name !== 'day' || !turn) return;
+    const { tripId, id, pinId } = turn, born = await bornOf();
+    await patchPlace(tripId, id, (q, p) => putAt(p, q, +e.target.value, turnAt(p, +e.target.value, born.get(pinId), born)));
+    await drawTurn();
+    await turnDone(tripId, pinId);
+  });
 
   /* ---- find a place to add ---- */
   const SPOT = 'จุดจาก Google Maps'; // a pasted position that has no name yet
@@ -1377,5 +1523,5 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
 
   if (location.hash.startsWith('#trip=')) openLink(location.hash);
   addEventListener('hashchange', () => { if (location.hash.startsWith('#trip=')) openLink(location.hash); });
-  return { open, quickSave, pasteLink, openLink };
+  return { open, quickSave, pasteLink, openLink, joinPlan, pinRow, openTurn, pinRenamed, dropPin, addedBy };
 })();

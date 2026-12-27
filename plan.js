@@ -175,7 +175,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   const root = document.createElement('div');
   root.id = 'plan';
   root.className = 'hidden';
-  root.innerHTML = '<div class="pl-top"></div><div class="pl-panel"><div class="pl-grab" data-p="grab"></div><button class="chip pl-full" data-p="low"></button><div class="pl-body"></div></div><nav class="pl-nav"></nav><div class="pl-modal hidden"></div>';
+  root.innerHTML = '<div class="pl-top"></div><div class="pl-panel"><div class="pl-grab" data-p="grab"></div><button class="chip pl-full" data-p="low"></button><button class="chip pl-play" data-p="play">▶ เล่นทริป</button><div class="pl-body"></div></div><nav class="pl-nav"></nav><div class="pl-modal hidden"></div>';
   document.body.appendChild(root);
   const el = (s) => root.querySelector(s);
   const panel = el('.pl-panel'), box = el('.pl-body'), modalEl = el('.pl-modal');
@@ -242,6 +242,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       `<button data-p="tab" data-tab="${k}" class="${k === P.tab ? 'on' : ''}" ${k === P.tab ? 'aria-current="page"' : ''}><span>${ic}</span>${l}</button>`).join('');
     const onMap = P.tab === 'places' || P.tab === 'days';
     panel.classList.toggle('on-map', onMap);
+    panel.classList.toggle('can-play', P.tab === 'places' && chain(p).stops.length > 0);
     if (!onMap) panel.classList.remove('tall');
     if (!onMap) panel.classList.remove('low');
     const y = box.scrollTop, x = el('.pl-days')?.scrollLeft || 0;
@@ -457,6 +458,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         ${sleep.map((b) => `<div class="pl-stop pl-zz"><span>🌙 นอนที่ ${esc(b.name || 'ที่พัก')}</span></div>`).join('')}</section>`;
     };
     return `<div class="pl-days">${btn('focus', '<small>ดู</small><b>🗺️</b><small>ทั้งทริป</small>', P.focus ? '' : 'on', 'data-d="0" style="--c:#ffd84d"')}${chips}</div>
+      ${stops.length ? btn('play', '▶ เล่นทริปแบบเร็วๆ', 'primary pl-wide pl-playw') : ''}
       <div class="pl-stats pl-3"><div class="pl-stat" style="--c:#7be0b5"><small>ระยะทางรวม</small><b>${tot.m ? `${tot.m < 1e5 ? (tot.m / 1000).toFixed(1) : Math.round(tot.m / 1000)} กม.` : '–'}</b></div><div class="pl-stat" style="--c:#8fd3ff"><small>เวลาบนถนน</small><b>${tot.s ? fmtS(tot.s).replace(' นาที', ' น.') : '–'}</b></div><div class="pl-stat" style="--c:#ffb9a3"><small>แวะ${air ? ` · บิน ${air}` : ''}</small><b>${p.places.length - loose} ที่</b></div></div>
       ${Array.from({ length: n }, (_, i) => dayCard(i + 1)).join('')}
       ${loose ? `<p class="muted">⭐ อีก ${loose} ที่ยังไม่ลงวัน ดูได้ใน “รายการที่เก็บ”</p>` : ''}`;
@@ -662,6 +664,53 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const go = (padding) => map.fitBounds(b, { padding, maxZoom: 14, duration: 900 });
     try { go(pad); } catch { try { go(20); } catch { /* MapLibre throws when the padding leaves no room */ } }
   }
+  /* ---- the trip as a little film (film.js draws and records it) ---- */
+  function filmLegs(p) {
+    const { stops, legs } = chain(p), n = nDays(p), out = [], roads = new Map();
+    for (const r of runsOf(legs)) { // one looked-up road can cover several legs: cut it at the stops
+      const k = ROADS[r.key];
+      if (!k) continue;
+      const pts = [[r.legs[0].a.lng, r.legs[0].a.lat], ...unpoly(k.g), [r.legs.at(-1).b.lng, r.legs.at(-1).b.lat]], cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distM(pts[i - 1][1], pts[i - 1][0], pts[i][1], pts[i][0]));
+      const all = k.l.reduce((s, x) => s + x[0], 0) || 1;
+      let from = 0, sum = 0;
+      r.legs.forEach((g, i) => {
+        sum += k.l[i][0];
+        let to = i === r.legs.length - 1 ? pts.length - 1 : cum.findIndex((c) => c >= (cum.at(-1) * sum) / all);
+        to = Math.max(to, from + 1);
+        roads.set(g, [[g.a.lng, g.a.lat], ...pts.slice(from, to + 1), [g.b.lng, g.b.lat]]);
+        from = Math.min(to, pts.length - 2);
+      });
+    }
+    const label = (s) => ({ no: s.x ? s.no : 0, name: s.x ? s.x.name : s.air ? `สนามบิน${AIR[s.air].name}` : '' });
+    const fly = (a, b, d, to) => ({ k: 'air', d, pts: arc(a, b), m: 0, ...to });
+    for (const g of legs) {
+      if (g.k !== 'road') out.push(fly(g.a, g.b, g.d, label(g.b)));
+      else out.push({ k: g.foot ? 'foot' : 'car', d: g.d, m: hop(g.a, g.b).m, pts: roads.get(g) || [[g.a.lng, g.a.lat], [g.b.lng, g.b.lat]], ...label(g.b) });
+    }
+    // no flight typed in for a trip abroad: fly from home (the first airport used, or Bangkok) and back
+    const first = stops[0], last = stops.at(-1), far = (a, b) => distM(a.lat, a.lng, b.lat, b.lng) > 7e5, home = legs[0]?.k === 'air' ? legs[0].a : AIR.BKK;
+    let from = label(first);
+    if (legs[0]?.k !== 'air' && far(home, first)) { out.unshift(fly(home, first, first.d, from)); from = { no: 0, name: '' }; }
+    if (far(home, last) && out.length) out.push(fly(last, home, n, { no: 0, name: 'ถึงบ้านแล้ว 🏠' }));
+    return { legs: out, from };
+  }
+  function playTrip() {
+    const { plan: p, trip } = P, n = nDays(p);
+    Film.play(async (say, gone) => {
+      const runs = view?.runs || [], t0 = Date.now(), left = () => runs.filter((r) => !ROADS[r.key] && !roadFail.has(r.key)).length, all = left();
+      while (left() && !gone() && Date.now() - t0 < 30000) { say(`กำลังหาเส้นทางถนน ${all - left()}/${all}`, 1 - left() / all); await new Promise((r) => setTimeout(r, 250)); }
+      if (gone()) return null;
+      const f = filmLegs(p), km = f.legs.reduce((s, l) => s + l.m, 0) / 1000, air = f.legs.filter((l) => l.k === 'air').length;
+      clearMap();
+      return {
+        ...f, name: trip.name, sub: `${fmt(p.start)} – ${fmt(p.end, { day: 'numeric', month: 'short', year: 'numeric' })}`, file: `trip-${p.start}`,
+        days: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, { label: `วันที่ ${i + 1} · ${fmtW(addDays(p.start, i))}`, c: dayColor(i + 1) }])),
+        stats: [['🗓️', String(n), 'วัน'], ['🛣️', km < 10 ? km.toFixed(1) : String(Math.round(km)), 'กม.'], ['📍', String(p.places.filter((x) => x.day).length), 'ที่'], ...(air ? [['✈️', String(air), 'เที่ยวบิน']] : [])],
+      };
+    }, () => { if (P) { clearMap(); drawMap(); } });
+  }
+
   /* ---------------- dialogs ---------------- */
   let onSubmit = null;
   function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; }
@@ -947,12 +996,13 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
 
   /* ---------------- events ---------------- */
-  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge', 'pview', 'focus', 'low'];
+  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge', 'pview', 'focus', 'low', 'play'];
   const drop = (list, id) => { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); };
   const ACT = { // return true → save and redraw
     close, copy: copyTrip, merge: mergeDlg, share: shareDlg, edit: editTrip, mclose: closeModal,
     grab: () => { if (panel.classList.contains('low')) return ACT.low(); panel.classList.toggle('tall'); },
     low: () => { panel.classList.toggle('low'); panel.classList.remove('tall'); box.scrollTop = 0; focusMap(); }, // the map (almost) full screen
+    play: playTrip,
     pview: (d) => { P.pview = d.k; P.focus = 0; render(true); focusMap(); },
     focus: (d) => {
       P.focus = +d.d === P.focus ? 0 : +d.d;

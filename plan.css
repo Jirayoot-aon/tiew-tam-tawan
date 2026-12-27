@@ -114,7 +114,24 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .pl-panel.on-map .pl-full { display: block; position: absolute; right: 12px; top: -50px; font-size: 13px; font-weight: 700; padding: 6px 12px; }
 .pl-full::after { content: "⛶ ดูแผนที่เต็มจอ"; }
 .low .pl-full::after { content: "▲ กลับไปดูแผน"; }
-.pl-panel.on-map.tall .pl-full { display: none; }
+.pl-panel.on-map.tall .pl-full, .pl-panel.on-map.tall .pl-play { display: none; }
+.pl-play, #plan .pl-playw { display: none; }
+.pl-panel.on-map.can-play .pl-play { display: block; position: absolute; left: 12px; top: -50px; font-size: 14px; font-weight: 700; padding: 6px 14px; background: var(--coral); color: #fff; text-shadow: 1px 1px 0 var(--ink); }
+
+/* the film of the trip (film.js) */
+#film { position: fixed; inset: 0; z-index: 40; background: radial-gradient(circle at 50% 42%, #4b3fa8 0%, #2a2275 45%, #1b1446 100%); }
+#film canvas { position: absolute; inset: 0; width: 100%; height: 100%; visibility: hidden; }
+#film.on canvas { visibility: visible; }
+#film.on .fm-wait { display: none; }
+.fm-wait { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; color: #fff; font-size: 16px; text-align: center; padding: 20px; }
+.fm-wait > i { width: 190px; height: 12px; border: 2.5px solid var(--ink); border-radius: 9px; background: #fff; overflow: hidden; }
+.fm-wait > i > i { display: block; height: 100%; width: 0; background: var(--sun); transition: width .2s; }
+.fm-plane { font-size: 46px; animation: pl-hop 1s ease-in-out infinite; }
+#film .fm-x { position: absolute; right: 12px; top: calc(14px + var(--safe-t)); width: 44px; height: 44px; font-size: 17px; }
+.fm-end { position: absolute; left: 0; right: 0; bottom: 56px; padding: 0 14px var(--safe-b); text-align: center; }
+.fm-end .row { justify-content: center; }
+.fm-end button { font-size: 16px; padding: 11px 18px; }
+.fm-end p { display: inline-block; margin: 10px 0 0; padding: 3px 12px; font-size: 12.5px; font-weight: 600; background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; }
 .pl-body { position: relative; }
 .pl-sum { background: var(--paper); border: 2.5px solid var(--ink); border-left: 10px solid var(--c); border-radius: 16px; box-shadow: var(--pop-s); padding: 8px 11px 9px; margin-bottom: 11px; }
 .pl-sumh { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 8px; text-align: left; font-size: 15px; padding: 0 0 6px; }
@@ -193,6 +210,7 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
   .pl-top { left: auto; right: 28px; top: 28px; width: 436px; }
   .pl-nav { left: auto; right: 19px; bottom: 19px; width: 454px; border-radius: 0 0 22px 22px; }
   .pl-panel .pl-body, .pl-panel.on-map .pl-body { padding-top: 84px; }
-  .pl-panel.on-map .pl-grab, .pl-panel.on-map .pl-full { display: none; }
+  .pl-panel.on-map .pl-grab, .pl-panel.on-map .pl-full, .pl-panel.on-map.can-play .pl-play { display: none; }
+  #plan .pl-playw { display: block; }
 }
 @media (prefers-reduced-motion: reduce) { .pl-buddy, .pl-dlg { animation: none; } }

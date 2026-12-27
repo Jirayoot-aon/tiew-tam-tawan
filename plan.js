@@ -132,7 +132,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     want: { ic: '🌟', label: 'สิ่งที่อยากทำ', hint: 'อยากกิน อยากดู อยากลอง ใส่ไว้ก่อนเลย',
       pre: ['ลองอาหารท้องถิ่น', 'ถ่ายรูปพระอาทิตย์ตก', 'ซื้อของฝาก', 'จับภูตประจำเมือง 🎮'] },
   };
-  const TABS = { over: ['🧳', 'ภาพรวม'], places: ['⭐', 'ที่เก็บไว้'], days: ['🗓️', 'รายวัน'], money: ['💰', 'งบ'], checks: ['✅', 'เช็คลิสต์'] };
+  const TABS = { over: ['🧳', 'ภาพรวม'], places: ['🚗', 'เส้นทาง'], days: ['🗓️', 'รายวัน'], money: ['💰', 'งบ'], checks: ['✅', 'เช็คลิสต์'] };
   const DAY_C = ['#ff6b6b', '#ff9f1c', '#2bb673', '#3aa0ff', '#8a6bff', '#ff5fa2', '#00a6a6', '#b5651d'];
   const dayColor = (d) => (d ? DAY_C[(d - 1) % DAY_C.length] : '#ffd84d');
   const MAX_DAYS = 60;
@@ -286,11 +286,31 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (diff(t, p.end) >= 0) return `🎉 วันที่ ${dayOf(p, t)} ของทริป`;
     return '✓ จบแล้ว';
   }
+  /* ---- a hotel written down only as spending belongs among the bookings too, without typing it twice ---- */
+  const bare = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+  function stayCosts(p) { // own: booking id → its price from the budget; extra: hotels that have no booking yet
+    const own = new Map(), extra = [], left = [];
+    if (P.ro && !p.books.length) return { own, extra }; // the owner chose not to share bookings
+    const open = p.books.filter((b) => b.type === 'stay' && !(b.amount > 0)), any = bare(EXP_CATS.stay[1]);
+    const take = (c, b) => { own.set(b.id, c); open.splice(open.indexOf(b), 1); };
+    for (const c of p.costs) { // the same name first...
+      if (c.cat !== 'stay' || !(c.amount > 0)) continue;
+      const n = bare(c.name), b = n.length > 3 && n !== any && open.find((x) => { const m = bare(x.name); return m.length > 3 && (m.includes(n) || n.includes(m)); });
+      if (b) take(c, b); else left.push(c);
+    }
+    for (const c of left) { // ...then the same night
+      const date = c.day && c.day <= nDays(p) ? addDays(p.start, c.day - 1) : '', at = date ? open.filter((b) => b.date <= date && b.date2 > date) : [];
+      if (at.length === 1) take(c, at[0]);
+      else extra.push({ id: '', cost: c.id, type: 'stay', name: bare(c.name) === any ? '' : c.name, date, date2: date ? addDays(date, 1) : '', amount: c.amount, currency: c.currency });
+    }
+    return { own, extra };
+  }
+  const staysOn = (p, night) => [...p.books.filter((b) => b.type === 'stay'), ...stayCosts(p).extra].filter((b) => b.date && b.date <= night && b.date2 > night);
   function nightsMissing(p) {
     const miss = [];
     for (let d = 1; d < nDays(p); d++) {
       const night = addDays(p.start, d - 1);
-      if (!p.books.some((b) => b.type === 'stay' && b.date <= night && b.date2 > night)) miss.push(night);
+      if (!staysOn(p, night).length) miss.push(night);
     }
     return miss;
   }
@@ -298,7 +318,8 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const { plan: p, trip, ro } = P, n = nDays(p), miss = nightsMissing(p), tot = spent().reduce((s, x) => s + (x.thb || 0), 0);
     const cities = [...new Set(p.places.map((x) => x.city).filter(Boolean))].slice(0, 12), ccs = [...new Set(p.places.map((x) => x.cc).filter(Boolean))];
     const planned = p.places.filter((x) => x.day).length, km = tripKm(p), buddy = ro ? '' : Game.partnerArt();
-    const cats = Object.entries(BOOK).map(([k, b]) => [k, b, p.books.filter((x) => x.type === k)]).filter(([, , l]) => l.length);
+    const { own, extra } = stayCosts(p), books = [...p.books, ...extra];
+    const cats = Object.entries(BOOK).map(([k, b]) => [k, b, books.filter((x) => x.type === k)]).filter(([, , l]) => l.length);
     const cat = cats.some(([k]) => k === P.bcat) ? P.bcat : cats[0]?.[0];
     return `<div class="pl-hero">${hero(mainCC(p))}${buddy ? `<div class="pl-buddy">${buddy}</div>` : ''}</div>
       <div class="pl-name"><h2>${esc(trip.name)}</h2><span>${n ? `${fmt(p.start)} – ${fmt(p.end, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''} ${when(p) ? `<i class="tag">${when(p)}</i>` : ''}</span></div>
@@ -313,27 +334,32 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         ${ro ? `<p class="pl-about">${esc(p.about) || '<span class="muted">ไม่มีคำบรรยาย</span>'}</p>` : `<textarea id="plAbout" placeholder="ไปกับใคร อยากให้ทริปนี้เป็นยังไง...">${esc(p.about)}</textarea>`}
         ${ccs.length || cities.length ? `<div class="row pl-tags">${ccs.map((c) => `<span class="pl-tag on">${flag(c)} ${c}</span>`).join('')}${cities.map((c) => `<span class="pl-tag">📍 ${esc(c)}</span>`).join('')}</div>` : ''}
         <p class="pl-facts">👥 ${p.people} คน${km ? ` · 🛣️ ในทริปราว ${km} กม.` : ''}</p></div>
-      <div class="card pl-card">${cardHead('🎫', `การจอง${p.books.length ? ` <i class="tag">${p.books.length}</i>` : ''}`)}
+      <div class="card pl-card">${cardHead('🎫', `การจอง${books.length ? ` <i class="tag">${books.length}</i>` : ''}`)}
         ${cats.length ? `<div class="pl-bcats">${cats.map(([k, b, l]) => btn('bcat', `<span>${b.ic}</span>${b.label}<small>${l.length} รายการ</small>`, k === cat ? 'on' : '', `data-k="${k}" style="--c:${b.c}"`)).join('')}</div>
-          ${p.books.filter((b) => b.type === cat).sort(byWhen).map(bookCard).join('')}` : `<p class="muted">${ro ? 'เจ้าของทริปไม่ได้แชร์การจอง' : 'เก็บเที่ยวบิน ที่พัก รถเช่า ไว้ดูที่เดียว'}</p>`}
+          ${books.filter((b) => b.type === cat).sort(byWhen).map((b) => bookCard(b, own.get(b.id))).join('')}` : `<p class="muted">${ro ? 'เจ้าของทริปไม่ได้แชร์การจอง' : 'เก็บเที่ยวบิน ที่พัก รถเช่า ไว้ดูที่เดียว'}</p>`}
         <div class="row pl-edit">${Object.entries(BOOK).map(([k, b]) => btn('book', `＋ ${b.ic} ${b.label}`, 'chip', `data-type="${k}"`)).join('')}</div></div>
       ${ro ? '' : `<div class="card pl-card">${cardHead('🗺️', 'หมุดที่ไปมาแล้ว')}<p class="muted">ปักจริงในทริปนี้ ${P.pins.length} ที่</p>
         <div class="row">${P.pins.length ? btn('route', '🗺️ ดูเส้นทางบนลูกโลก') : ''}${activeTrip.get() === trip.id ? '<span class="pl-tag on">✓ หมุดใหม่เข้าทริปนี้</span>' : btn('use', '📍 ให้หมุดใหม่เข้าทริปนี้')}</div></div>`}`;
   }
-  const byWhen = (a, b) => `${a.date}${a.dep || ''}`.localeCompare(`${b.date}${b.dep || ''}`);
+  const byWhen = (a, b) => `${a.date || '9999'}${a.dep || ''}`.localeCompare(`${b.date || '9999'}${b.dep || ''}`);
   // paid or not is only about our own bookings: never shown on a shared plan
   const paidTag = (b) => (P.ro || !(b.amount > 0 || b.paid) ? '' : `<i class="tag pl-paid ${b.paid ? 'yes' : ''}">${b.paid ? '✅ จ่ายแล้ว' : '⏳ ยังไม่จ่าย'}</i>`);
-  function bookCard(b) {
-    const price = b.amount > 0 ? fmtMoney(b.amount, b.currency) : '';
+  const fromMoney = '<i class="tag pl-paid yes">💰 จากงบ</i>';
+  function bookCard(b, c) { // c: its price, when that was written down in the budget
+    const price = b.amount > 0 ? fmtMoney(b.amount, b.currency) : c ? fmtMoney(c.amount, c.currency) : '';
     const foot = [b.name, b.no, price].filter(Boolean).map(esc).join(' · ');
-    const wrap = (inner) => `<button class="pl-book" data-p="book" data-id="${esc(b.id)}" style="--c:${BOOK[b.type].c}">${inner}</button>`;
+    const wrap = (inner) => `<button class="pl-book" data-p="book" data-id="${esc(b.id)}" ${b.cost ? `data-type="${b.type}" data-cost="${esc(b.cost)}"` : ''} style="--c:${BOOK[b.type].c}">${inner}</button>`;
+    if (b.cost) {
+      return wrap(`<div class="pl-bdate">${b.date ? `คืนวัน${fmtW(b.date)}` : 'ยังไม่ได้ใส่วันพัก'}${fromMoney}</div><div class="pl-bname"><b>${esc(b.name || BOOK.stay.label)}</b></div>
+        <div class="pl-bfoot">${esc(price)}${P.ro ? '' : ` · <u>${b.date ? 'แตะแก้วันเช็คอิน–เช็คเอาท์' : 'แตะใส่วันเช็คอิน–เช็คเอาท์'}</u>`}</div>`);
+    }
     if (b.type === 'flight' || b.type === 'train') {
       const len = b.type === 'flight' ? flightLen(b) : null, plus = b.date2 && b.date ? diff(b.date, b.date2) : 0;
       const side = (code, time, extra = '') => `<div><b>${esc(time || '--:--')}${extra}</b><small>${esc(code || '?')}${AIR[code] && b.type === 'flight' ? ` · ${AIR[code].name}` : ''}</small></div>`;
       return wrap(`<div class="pl-bdate">${fmtW(b.date)}${paidTag(b)}</div><div class="pl-leg">${side(b.from, b.dep)}<span class="pl-fly"><i>${BOOK[b.type].ic}</i>${len ? `<small>${fmtMin(len)}</small>` : ''}</span>${side(b.to, b.arr, plus > 0 ? `<sup>+${plus}</sup>` : '')}</div>${foot ? `<div class="pl-bfoot">${foot}</div>` : ''}`);
     }
     const nights = b.date && b.date2 ? diff(b.date, b.date2) : 0;
-    return wrap(`<div class="pl-bdate">${fmtW(b.date)}${b.date2 ? ` → ${fmtW(b.date2)}` : ''}${paidTag(b)}</div><div class="pl-bname"><b>${esc(b.name || BOOK[b.type].label)}</b>${nights > 0 ? `<i class="tag">${nights} ${b.type === 'stay' ? 'คืน' : 'วัน'}</i>` : ''}</div>${price ? `<div class="pl-bfoot">${esc(price)}</div>` : ''}`);
+    return wrap(`<div class="pl-bdate">${fmtW(b.date)}${b.date2 ? ` → ${fmtW(b.date2)}` : ''}${c ? fromMoney : paidTag(b)}</div><div class="pl-bname"><b>${esc(b.name || BOOK[b.type].label)}</b>${nights > 0 ? `<i class="tag">${nights} ${b.type === 'stay' ? 'คืน' : 'วัน'}</i>` : ''}</div>${price ? `<div class="pl-bfoot">${esc(price)}</div>` : ''}`);
   }
 
   /* ---- places + days ---- */
@@ -441,7 +467,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const dayCard = (d) => {
       const date = addDays(p.start, d - 1), t = sumLegs(legs.filter((g) => g.d === d)), mine = stops.filter((s) => s.d === d), blind = placesOf(p, d).filter((x) => !hasPos(x));
       const ev = events(p, date).filter((e) => { const b = p.books.find((q) => q.id === e.id); return b.type !== 'stay' && !(b.type === 'flight' && AIR[b.from] && AIR[b.to]); });
-      const sleep = p.books.filter((b) => b.type === 'stay' && b.date <= date && b.date2 > date);
+      const sleep = staysOn(p, date);
       const legRow = (g) => {
         if (!g) return '';
         if (g.k === 'road') return `<span class="pl-lg">${hopTxt(hop(g.a, g.b))}</span>`;
@@ -504,7 +530,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       }
       return `${leg}<div class="pl-row">${placeRow(x, badge(hasPos(x) ? ++k : '–', dayColor(d)))}<span class="pl-move pl-edit">${btn('up', '▲', '', `data-id="${esc(x.id)}" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}`)}${btn('down', '▼', '', `data-id="${esc(x.id)}" aria-label="เลื่อนลง" ${i < list.length - 1 ? '' : 'disabled'}`)}</span></div>`;
     }).join('');
-    const sleep = p.books.filter((b) => b.type === 'stay' && b.date <= date && b.date2 > date);
+    const sleep = staysOn(p, date);
     const ll = (x) => `${x.lat},${x.lng}`, mid = pos.slice(1, -1).slice(0, 9);
     return `<div class="pl-days">${chips}</div>
       <div class="pl-sec">${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })}${pos.length > 1 ? ` <i class="tag">≈ ${fmtDist(dayM(list))}</i>` : ''}</div>
@@ -749,18 +775,26 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       if (moved) toast(`ทริปสั้นลง ย้าย ${moved} รายการกลับไปที่ “ยังไม่ลงวัน”`, 3500);
     });
   }
-  function editBook(id, type) {
-    const p = P.plan, old = p.books.find((b) => b.id === id), b = old || { type, date: p.start, date2: type === 'flight' || type === 'train' ? '' : p.end };
-    const B = BOOK[b.type], leg = b.type === 'flight' || b.type === 'train', fl = b.type === 'flight';
+  function editBook(id, type, costId) {
     if (P.ro) return;
-    modal(`${B.ic} ${B.label}`, `${leg ? `
+    const p = P.plan, old = p.books.find((b) => b.id === id), { own, extra } = stayCosts(p);
+    let b = old || { type, date: p.start, date2: type === 'flight' || type === 'train' ? '' : p.end };
+    // a price that so far only stood in the budget: saving this moves it into the booking, so it is never counted twice
+    const c = p.costs.find((x) => x.id === (old ? own.get(old.id)?.id : costId));
+    if (c && !old) {
+      const { name, date, date2 } = extra.find((x) => x.cost === c.id) || {}, night = date || nightsMissing(p)[0] || p.start;
+      b = { type, name, date: night, date2: date2 || (night ? addDays(night, 1) : '') };
+    }
+    if (c) b = { ...b, amount: c.amount, currency: c.currency, paid: true };
+    const B = BOOK[b.type], leg = b.type === 'flight' || b.type === 'train', fl = b.type === 'flight';
+    modal(`${B.ic} ${B.label}`, `${c ? '<p class="muted">💰 ราคานี้มาจากที่จดไว้ในงบ พอบันทึกจะย้ายมาอยู่กับการจองนี้ ยอดรวมไม่นับซ้ำ</p>' : ''}${leg ? `
       <div class="pl-2">${F(fl ? 'จาก (รหัสสนามบิน)' : 'จากสถานี', inp('from', b.from, fl ? 'list="plAir" placeholder="DMK" autocapitalize="characters" maxlength="3"' : 'maxlength="60"'))}${F(fl ? 'ไป' : 'ไปสถานี', inp('to', b.to, fl ? 'list="plAir" placeholder="FUK" autocapitalize="characters" maxlength="3"' : 'maxlength="60"'))}</div>
       ${fl ? `<datalist id="plAir">${Object.entries(AIR).map(([c, a]) => `<option value="${c}">${a.name}</option>`).join('')}</datalist>` : ''}
       <div class="pl-2">${F('วันที่ออก', inp('date', b.date, 'type="date"'))}${F('เวลาออก', inp('dep', b.dep, 'type="time"'))}</div>
       <div class="pl-2">${F('วันที่ถึง', inp('date2', b.date2 || b.date, 'type="date"'))}${F('เวลาถึง', inp('arr', b.arr, 'type="time"'))}</div>
       <div class="pl-2">${F(fl ? 'สายการบิน' : 'บริษัท/ขบวน', inp('name', b.name, 'maxlength="60"'))}${F(fl ? 'เลขเที่ยวบิน' : 'ที่นั่ง', inp('no', b.no, 'maxlength="20"'))}</div>`
       : `${F(b.type === 'stay' ? 'ชื่อที่พัก' : 'บริษัทรถเช่า', inp('name', b.name, 'maxlength="80"'))}
-      <div class="pl-2">${F(b.type === 'stay' ? 'เช็คอิน' : 'วันรับรถ', inp('date', b.date, 'type="date"'))}${F(b.type === 'stay' ? 'เช็คเอาท์' : 'วันคืนรถ', inp('date2', b.date2, 'type="date"'))}</div>`}
+      <div class="pl-2">${F(b.type === 'stay' ? 'เช็คอิน' : 'วันรับรถ', inp('date', b.date, `type="date" ${b.type === 'stay' ? 'data-next' : ''}`))}${F(b.type === 'stay' ? 'เช็คเอาท์' : 'วันคืนรถ', inp('date2', b.date2, 'type="date"'))}</div>`}
       ${money(b)}<div class="exp-cats pl-pay"><label><input type="radio" name="paid" value="yes" ${b.paid ? 'checked' : ''}><span>✅ จ่ายแล้ว</span></label><label><input type="radio" name="paid" value="no" ${b.paid ? '' : 'checked'}><span>⏳ ยังไม่จ่าย</span></label></div>
       ${F('โน้ต เช่น เลขจอง (ไม่ถูกแชร์ไปกับลิงก์)', inp('note', b.note, 'maxlength="200"'))}
       ${old ? btn('bookDel', '🗑️ ลบการจองนี้', 'pl-del', `type="button" data-id="${esc(b.id)}"`) : ''}`, async (f) => {
@@ -770,8 +804,9 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       if (leg && (!f.from || !f.to)) return 'ใส่ต้นทางกับปลายทางก่อนนะ';
       if (b.type === 'stay' && (!f.date2 || f.date2 === f.date)) return 'ใส่วันเช็คเอาท์หลังวันเช็คอินนะ';
       const nb = { ...b, ...f, id: b.id || uid(), amount: num(f.amount), paid: f.paid === 'yes' };
-      nb.thb = nb.amount ? await toBaht(nb.amount, nb.currency) : null;
+      nb.thb = !nb.amount ? null : c?.thb != null && c.amount === nb.amount && c.currency === nb.currency ? c.thb : await toBaht(nb.amount, nb.currency);
       if (old) Object.assign(old, nb); else p.books.push(nb);
+      if (c) { drop(p.costs, c.id); toast('เก็บเป็นการจองแล้ว ✓', 2000); }
       P.bcat = b.type;
     });
   }
@@ -1018,7 +1053,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     day: (d) => { P.day = +d.d; render(true); el('.pl-days .on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); },
     bcat: (d) => { P.bcat = d.k; render(); },
     by: (d) => { P.by = d.k; render(); },
-    book: (d) => editBook(d.id, d.type),
+    book: (d) => editBook(d.id, d.type, d.cost),
     bookDel: (d) => { if (!confirm('ลบการจองนี้?')) return false; drop(P.plan.books, d.id); closeModal(); return true; },
     cost: (d) => editCost(d.id),
     costDel: (d) => { drop(P.plan.costs, d.id); closeModal(); return true; },
@@ -1088,6 +1123,10 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     render();
   });
   root.addEventListener('change', async (e) => {
+    if (e.target.dataset.next != null && e.target.value) { // a later check-in pushes the check-out along
+      const out = e.target.form.elements.date2;
+      if (out.value <= e.target.value) out.value = addDays(e.target.value, 1);
+    }
     if (e.target.id === 'plAbout' && P && !P.ro) { P.plan.about = e.target.value.slice(0, 2000); await save(); toast('บันทึกแล้ว ✓', 1000); }
   });
 

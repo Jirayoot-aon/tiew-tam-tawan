@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 27;
+const APP_VER = 28;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -14,7 +14,7 @@ const Updates = (() => {
   document.body.appendChild(bar);
   const busy = () => !sheet.classList.contains('hidden') || !$('#pickBar').classList.contains('hidden') || !$('#viewer').classList.contains('hidden')
     || ['planning', 'naving'].some((c) => document.body.classList.contains(c)) || pendingPhotos.length > 0
-    || !!document.querySelector('#game:not(.hidden)') || !!$('#q').value.trim() || !!document.querySelector('.maplibregl-popup');
+    || !!document.querySelector('#game:not(.hidden), #arrived:not(.hidden)') || !!$('#q').value.trim() || !!document.querySelector('.maplibregl-popup');
   async function apply(ver) {
     toast('<span class="spin">🔄</span> กำลังอัปเดตแอป...', 0);
     sessionStorage.setItem('upd-tried', ver);
@@ -50,7 +50,7 @@ const Help = (() => {
       <div class="head"><div class="ttl"><div class="big">📖 เริ่มใช้ยังไง</div><div class="sub">แค่ 3 ขั้น ไม่ต้องทำครบก็ได้</div></div>
         <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
       ${step(1, '#8fd3ff', 'ก่อนไป: วางแผน', ['ตั้งชื่อทริป แล้วกด 🗓️ ใส่วันไป–กลับ', 'แตะ 🚗 เส้นทาง ค้นที่ที่อยากไป', 'แตะชื่อที่นั้น เลือกว่าจะไปวันไหน', 'กด 🗺️ แผนสรุป ดูเส้นทางทั้งทริป แล้วกด ▶ เล่นทริป ดูเป็นคลิปได้', 'จองอะไรไว้แล้ว ใส่ใน 🎫 การจอง พร้อมราคา'], '<button class="primary" data-act="newTrip">✈️ เริ่มทริปแรก</button>')}
-      ${step(2, '#ffd84d', 'ถึงแล้ว: ปักหมุด', ['กดปุ่มแดง 📍 ปักหมุดที่ฉันอยู่', 'แตะเลือกชื่อร้าน หรือพิมพ์เอง', 'ใส่รูป และจดเงินที่จ่าย'], '<button class="primary" data-h="pin">📍 ลองปักหมุดตรงนี้</button>')}
+      ${step(2, '#ffd84d', 'ถึงแล้ว: ปักหมุด', ['ที่ที่อยู่ในแผน: เปิดแอปตอนอยู่ที่นั่น หมุดปักให้เอง', 'ที่อื่น: กดปุ่มแดง 📍 ปักหมุดที่ฉันอยู่ แล้วเลือกชื่อร้าน', 'ใส่รูป: กด 📷 ข้างชื่อที่นั้นในแผน หรือแตะหมุด', 'แตะหมุด แล้วจดเงินที่จ่ายได้เลย'], '<button class="primary" data-h="pin">📍 ลองปักหมุดตรงนี้</button>')}
       ${step(3, '#7be0b5', 'กลับมา: ดูย้อนหลัง', ['พอเลยวันกลับ ทริปจะย้ายไป 📖 Last Trip เอง', 'กดเข้าไปดูรูป เส้นทาง และเงินที่ใช้', 'กด 📚 สำรองข้อมูลเก็บไว้ เพราะรูปอยู่ในมือถือเครื่องนี้เท่านั้น'], '<button class="ghost" data-h="list">📖 เปิด Last Trip</button>')}
       <h3>🔎 อยากหาร้าน</h3>
       <p class="hp-p">พิมพ์ชื่อในช่องค้นหา หรือซูมแผนที่เข้าไปใกล้ๆ แล้ว<b>แตะร้าน</b> จะมีปุ่มไปยังไง ดูรีวิว และปักหมุด</p>
@@ -263,7 +263,7 @@ const Nav = (() => {
   const n = document.createElement('div');
   n.id = 'news';
   n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
-    <ul><li>🚗 แถบ “ที่เก็บไว้” ในแพลนทริป เปลี่ยนชื่อเป็น “เส้นทาง” ของข้างในอยู่ครบ</li><li>🛏️ ที่พักที่จดไว้ใน 💰 งบ ขึ้นใน 🎫 การจอง ให้เองแล้ว แตะใส่วันเช็คอินได้เลย</li><li>▶ 🚗 เส้นทาง → เล่นทริป ดูทั้งทริปเป็นคลิป แล้วเซฟได้</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
+    <ul><li>📍 ไปถึงที่ในแผนแล้วเปิดแอป หมุดปักให้เอง (ปิดได้ที่ 🗓️ รายวัน)</li><li>📷 แต่ละที่ในแผนมีปุ่มกล้อง ใส่รูปได้เลย ทั้งก่อนไปและตอนอยู่ที่นั่น</li><li>🚗 แถบ “ที่เก็บไว้” เปลี่ยนชื่อเป็น “เส้นทาง”</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
     <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');

@@ -181,19 +181,28 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   const panel = el('.pl-panel'), box = el('.pl-body'), modalEl = el('.pl-modal');
 
   async function save() { if (P && !P.ro) await dbPut('trips', P.trip); }
-  async function loadSpent() {
-    P.pins = []; P.exp = [];
-    if (P.ro) return;
-    P.pins = (await dbAll('pins')).filter((p) => p.tripId === P.trip.id);
-    const ids = new Set(P.pins.map((p) => p.id));
-    P.exp = (await dbAll('expenses')).filter((x) => ids.has(x.pinId));
-    // prices typed with no internet get their baht value later
+  async function loadSpent() { // what is stored outside the plan: pins, spending, photos
+    const me = P;
+    if (me.ro) return;
+    const all = await dbAll('pins'), have = new Set(all.map((p) => p.id)), old = me.shots, shots = new Map();
     let changed = false;
-    for (const x of [...P.plan.costs, ...P.plan.books]) {
+    me.pins = all.filter((p) => p.tripId === me.trip.id);
+    const ids = new Set(me.pins.map((p) => p.id));
+    me.exp = (await dbAll('expenses')).filter((x) => ids.has(x.pinId));
+    for (const x of me.plan.places) {
+      if (x.pinId && !have.has(x.pinId)) { delete x.pinId; x.noAuto = changed = true; } // its pin was deleted: don't make it again by itself
+      const l = await photosOf(shotKey(x));
+      if (l.length) shots.set(x.id, { n: l.length, url: URL.createObjectURL(l[0].thumb) });
+    }
+    me.shots = shots;
+    dropShots(old);
+    // prices typed with no internet get their baht value later
+    for (const x of [...me.plan.costs, ...me.plan.books]) {
       if (x.amount > 0 && x.thb == null && (x.thb = await toBaht(x.amount, x.currency)) != null) changed = true;
     }
-    if (changed) await save();
+    if (changed) await dbPut('trips', me.trip);
   }
+  const dropShots = (m) => m.forEach((s) => URL.revokeObjectURL(s.url));
   async function open(id, tab = 'over') {
     const trip = await dbGet('trips', id);
     if (!trip) return toast('ไม่เจอทริปนี้แล้ว');
@@ -205,7 +214,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     closeSheet();
     clearRoute();
     searchMarker?.remove(); searchMarker = null; // and its popup
-    P = { trip, plan: trip.plan, ro, tab, day: Math.max(1, dayOf(trip.plan, today())), pview: '', focus: 0, by: 'cat', bcat: '', exp: [], pins: [], mine: ro && !!db && (await dbAll('trips')).length > 0 };
+    P = { trip, plan: trip.plan, ro, tab, day: Math.max(1, dayOf(trip.plan, today())), pview: '', focus: 0, by: 'cat', bcat: '', exp: [], pins: [], shots: new Map(), mine: ro && !!db && (await dbAll('trips')).length > 0 };
     await loadSpent();
     clearMap(); roadFail.clear(); // maybe there is internet again
     panel.classList.remove('low', 'tall');
@@ -219,6 +228,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     closeModal();
     root.classList.add('hidden');
     document.body.classList.remove('planning');
+    if (P) dropShots(P.shots);
     P = null;
   }
   function close() {
@@ -372,6 +382,18 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     return `<button class="pl-place" data-p="place" data-id="${esc(x.id)}">${num}<span class="pl-pt"><b>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(x.name)}${x.pinId ? ' ✅' : ''}</b>
       <small>${esc(x.icon || '📍')} ${esc(x.sub || (hasPos(x) ? '' : 'ยังไม่มีตำแหน่ง'))}</small>${x.note ? `<em>📝 ${esc(x.note)}</em>` : ''}</span></button>`;
   }
+  function camBtn(x) { // no photo yet: straight to the camera or the photo library; otherwise the first photo, which opens the place
+    if (P.ro) return '';
+    const s = P.shots.get(x.id);
+    return s ? `<button class="pl-cam" data-p="place" data-id="${esc(x.id)}" aria-label="ดูรูป ${s.n} รูปของ ${esc(x.name)}"><img src="${s.url}" alt=""><i>${s.n}</i></button>`
+      : `<button class="pl-cam" data-p="shoot" data-id="${esc(x.id)}" aria-label="เพิ่มรูปที่ ${esc(x.name)}">📷</button>`;
+  }
+  const placeLine = (x, num) => `<div class="pl-row">${placeRow(x, num)}${camBtn(x)}</div>`;
+  function autoRow() {
+    if (P.ro || tripEnded(P.trip)) return '';
+    const on = autoOn();
+    return `<button class="pl-auto ${on ? 'on' : ''}" data-p="auto" role="switch" aria-checked="${on}"><span><b>📍 ไปถึงแล้วปักหมุดให้เอง</b><small>${!on ? 'ปิดอยู่ แตะเพื่อเปิด' : denied ? '⚠️ แอปยังดูตำแหน่งไม่ได้ แตะเพื่อลองอีกที' : rough ? '⚠️ ตำแหน่งไม่แม่นพอ เปิด “ตำแหน่งที่ตั้งที่แม่นยำ” ให้แอปก่อน' : 'แค่เปิดแอปตอนอยู่ที่นั่น'}</small></span><i></i></button>`;
+  }
   /* ---- the way the trip goes: stops in order, and how to get from one to the next ---- */
   // places of a day plus the airports of that day's flights, in the order they happen
   function stopsOf(p, d) {
@@ -475,7 +497,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         const b = g.b.b, len = flightLen(b);
         return `<span class="pl-lg">✈️ ${[[b.name, b.no].filter(Boolean).map(esc).join(' '), b.dep && b.arr ? `${esc(b.dep)} → ${esc(b.arr)}` : '', len ? fmtMin(len) : ''].filter(Boolean).join(' · ') || 'บิน'}</span>`;
       };
-      const row = (num, x) => `<button class="pl-stop" data-p="place" data-id="${esc(x.id)}">${num}<span>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(x.name)}${x.pinId ? ' ✅' : ''}</span></button>`;
+      const row = (num, x) => `<button class="pl-stop" data-p="place" data-id="${esc(x.id)}">${num}<span>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(x.name)}${x.pinId ? ' ✅' : ''}${P.shots.has(x.id) ? ` <small>📷 ${P.shots.get(x.id).n}</small>` : ''}</span></button>`;
       return `<section class="pl-sum" data-day="${d}" style="--c:${dayColor(d)}"><button class="pl-sumh" data-p="focus" data-d="${d}"><b>วันที่ ${d} · ${fmtW(date)}</b><small>${t.m ? `🛣️ ${fmtDist(t.m)} · ${fmtS(t.s)}` : ''}</small></button>
         ${ev.map((e) => `<div class="pl-stop"><span>${e.ic} ${e.t ? `<b>${esc(e.t)}</b> ` : ''}${esc(e.txt)}</span></div>`).join('')}
         ${mine.map((s) => legRow(s.leg) + (s.x ? row(badge(s.no, dayColor(d)), s.x) : `<div class="pl-stop">${badge('✈️', '#fff')}<span>สนามบิน${esc(AIR[s.air].name)} (${esc(s.air)})</span></div>`)).join('')}
@@ -496,8 +518,8 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const days = Array.from({ length: n }, (_, i) => i + 1).filter((d) => placesOf(p, d).length);
     return `${n ? viewSeg() : ''}${ro ? '' : btn('add', '🔎 หาที่อยากไป แล้วเก็บไว้', 'primary pl-wide', 'data-day="0"')}
       <div class="pl-sec">⭐ ที่เก็บไว้ ยังไม่ลงวัน <i class="tag">${saved.length}</i></div>
-      ${saved.map((x) => placeRow(x, badge('★', dayColor(0)))).join('') || `<p class="muted">${p.places.length ? 'ลงแผนครบทุกที่แล้ว 🎉' : 'ยังไม่มี ลองค้นชื่อที่เที่ยวหรือร้านที่อยากไป'}</p>`}
-      ${days.map((d) => `<div class="pl-sec">${badge(d, dayColor(d))} วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}</div>${placesOf(p, d).map((x) => placeRow(x, badge(no.get(x) || '–', dayColor(d)))).join('')}`).join('')}`;
+      ${saved.map((x) => placeLine(x, badge('★', dayColor(0)))).join('') || `<p class="muted">${p.places.length ? 'ลงแผนครบทุกที่แล้ว 🎉' : 'ยังไม่มี ลองค้นชื่อที่เที่ยวหรือร้านที่อยากไป'}</p>`}
+      ${days.map((d) => `<div class="pl-sec">${badge(d, dayColor(d))} วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}</div>${placesOf(p, d).map((x) => placeLine(x, badge(no.get(x) || '–', dayColor(d)))).join('')}`).join('')}`;
   }
   // flights, check-ins and car pick-ups that belong on a date
   function events(p, date) {
@@ -528,14 +550,14 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         if (prev) leg = `<a class="pl-hop" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${prev.lat},${prev.lng}&destination=${x.lat},${x.lng}">↓ ${hopTxt(hop(prev, x))} <u>ดูทาง</u></a>`;
         prev = x;
       }
-      return `${leg}<div class="pl-row">${placeRow(x, badge(hasPos(x) ? ++k : '–', dayColor(d)))}<span class="pl-move pl-edit">${btn('up', '▲', '', `data-id="${esc(x.id)}" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}`)}${btn('down', '▼', '', `data-id="${esc(x.id)}" aria-label="เลื่อนลง" ${i < list.length - 1 ? '' : 'disabled'}`)}</span></div>`;
+      return `${leg}<div class="pl-row">${placeRow(x, badge(hasPos(x) ? ++k : '–', dayColor(d)))}${camBtn(x)}<span class="pl-move pl-edit">${btn('up', '▲', '', `data-id="${esc(x.id)}" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}`)}${btn('down', '▼', '', `data-id="${esc(x.id)}" aria-label="เลื่อนลง" ${i < list.length - 1 ? '' : 'disabled'}`)}</span></div>`;
     }).join('');
     const sleep = staysOn(p, date);
     const ll = (x) => `${x.lat},${x.lng}`, mid = pos.slice(1, -1).slice(0, 9);
     return `<div class="pl-days">${chips}</div>
       <div class="pl-sec">${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })}${pos.length > 1 ? ` <i class="tag">≈ ${fmtDist(dayM(list))}</i>` : ''}</div>
       ${events(p, date).map((e) => `<button class="pl-ev" data-p="book" data-id="${esc(e.id)}">${e.ic} ${e.t ? `<b>${esc(e.t)}</b> ` : ''}${esc(e.txt)}</button>`).join('')}
-      ${rows || '<p class="muted">วันนี้ยังว่างอยู่</p>'}
+      ${rows ? autoRow() + rows : '<p class="muted">วันนี้ยังว่างอยู่</p>'}
       ${sleep.map((b) => `<div class="pl-ev">🌙 คืนนี้นอนที่ <b>${esc(b.name || 'ที่พัก')}</b></div>`).join('')}
       <div class="row pl-foot">${ro ? '' : btn('add', `＋ เพิ่มที่ในวันที่ ${d}`, 'primary', `data-day="${d}"`)}
       ${pos.length > 1 ? `<a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${ll(pos[0])}&destination=${ll(pos[pos.length - 1])}${mid.length ? `&waypoints=${encodeURIComponent(mid.map(ll).join('|'))}` : ''}">🧭 เปิดทั้งวันใน Google Maps</a>` : ''}</div>`;
@@ -739,7 +761,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
 
   /* ---------------- dialogs ---------------- */
   let onSubmit = null;
-  function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; }
+  function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; dlgUrls.splice(0).forEach((u) => URL.revokeObjectURL(u)); }
   function modal(title, html, submit, okText = 'บันทึก') {
     modalEl.innerHTML = `<form class="pl-dlg" novalidate><div class="pl-dh"><b>${title}</b><button type="button" class="icon" data-p="mclose" aria-label="ปิด">✕</button></div>${html}${submit ? `<button class="primary pl-wide">${okText}</button>` : ''}</form>`;
     onSubmit = submit;
@@ -829,17 +851,188 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const links = hasPos(x) ? `<a class="chip" target="_blank" rel="noopener" href="${gmapsReview(x.name, x.city)}">⭐ รีวิวใน Google Maps</a><a class="chip" target="_blank" rel="noopener" href="${gmapsDir(x.lat, x.lng, 'transit')}">🧭 ไปยังไง</a>`
       : `<a class="chip" target="_blank" rel="noopener" href="${gmapsReview(x.name, x.city)}">🔎 หาใน Google Maps</a>`;
     if (P.ro) return modal(`${esc(x.icon || '📍')} ${esc(x.name)}`, `<p class="muted">${esc(x.sub || '')}</p>${x.note ? `<p>📝 ${esc(x.note)}</p>` : ''}<div class="row">${links}</div>`);
-    modal(`${esc(x.icon || '📍')} แก้ไขที่นี่`, `${F('ชื่อ', inp('name', x.name, 'maxlength="120"'))}
+    modal(`${esc(x.icon || '📍')} แก้ไขที่นี่`, `<div class="photos pl-shots" data-id="${esc(x.id)}"></div>${F('ชื่อ', inp('name', x.name, 'maxlength="120"'))}
       <div class="pl-2">${F('ไปวันไหน', daySel(x.day, '⭐ เก็บไว้ก่อน'))}${F('กี่โมง', inp('time', x.time, 'type="time"'))}</div>
       ${F('โน้ต', inp('note', x.note, 'maxlength="300" placeholder="เช่น จองคิวก่อน, ปิดวันจันทร์"'))}
       <div class="row">${links}</div>
-      <div class="row">${x.pinId ? '<span class="pl-tag on">✅ ไปมาแล้ว</span>' : btn('arrive', '📍 ถึงแล้ว ปักหมุดจริง', 'chip', `type="button" data-id="${esc(x.id)}"`)}${btn('placeDel', '🗑️ ลบ', 'chip', `type="button" data-id="${esc(x.id)}"`)}</div>`, async (f) => {
+      <div class="row">${x.pinId ? btn('pin', '✅ ไปมาแล้ว เปิดหมุด', 'chip', `type="button" data-id="${esc(x.pinId)}"`) : btn('arrive', '📍 ถึงแล้ว ปักหมุดจริง', 'chip', `type="button" data-id="${esc(x.id)}"`)}${btn('placeDel', '🗑️ ลบ', 'chip', `type="button" data-id="${esc(x.id)}"`)}</div>`, async (f) => {
       const day = +f.day, moved = day !== (x.day || 0);
       Object.assign(x, { name: f.name.trim() || x.name, day, time: f.time, note: f.note.trim() });
       if (moved) { P.plan.places.splice(P.plan.places.indexOf(x), 1); P.plan.places.push(x); }
       sortByTime(day);
     });
+    fillShots();
   }
+
+  /* ---------------- being there: a planned place becomes a pin, by itself when the app is open there, and photos go on the place ---------------- */
+  const AUTO_KEY = 'auto-pin';
+  let denied = false, rough = false, looking = false, quietUntil = 0;
+  function autoOn() { return localStorage.getItem(AUTO_KEY) !== '0'; }
+  // photos put on a place that is no pin yet wait under its own key; the pin made later takes that key as its id, so they are its photos at once
+  function shotKey(x) { return x.pinId || `place:${x.id}`; }
+  const liveTrip = (id) => !!P && !P.ro && P.trip.id === id;
+  async function tripOf(id) { // the open plan is the one copy to change
+    if (liveTrip(id)) return P.trip;
+    const t = await dbGet('trips', id);
+    if (t) t.plan = norm(t.plan);
+    return t;
+  }
+  const placeIn = (t, id) => t?.plan.places.find((q) => q.id === id);
+  async function patchPlace(tripId, placeId, fn) {
+    const t = await tripOf(tripId), x = placeIn(t, placeId);
+    if (x) { fn(x); await dbPut('trips', t); }
+  }
+  async function refresh(tripId) {
+    if (!liveTrip(tripId)) return;
+    await loadSpent();
+    const a = document.activeElement;
+    if (liveTrip(tripId) && !(box.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName))) render(); // never wipe what is being typed
+    fillShots();
+  }
+  async function pinPlace(tripId, placeId, created) { // → { pin, fresh }
+    const x = placeIn(await tripOf(tripId), placeId);
+    if (!x || !hasPos(x)) return null;
+    if (x.pinId) return { pin: await dbGet('pins', x.pinId), fresh: false };
+    // the same hotel two nights in a row, or a spot pinned by hand a moment ago: one pin is enough
+    const same = (p) => p.tripId === tripId && bare(p.name) === bare(x.name) && distM(p.lat, p.lng, x.lat, x.lng) < 300;
+    const key = shotKey(x), old = (await dbAll('pins')).find(same);
+    const pin = old || await createPin(x.lat, x.lng, x.name, { id: key, tripId, created, known: { cc: x.cc || '', area: x.city || '' } });
+    if (old) {
+      for (const ph of await photosOf(key)) await dbPut('photos', { ...ph, pinId: old.id });
+      await addPinMarker(old);
+      markVisited(old);
+    }
+    await patchPlace(tripId, placeId, (q) => { q.pinId = pin.id; });
+    return { pin, fresh: !old };
+  }
+
+  /* ---- photos ---- */
+  const picker = document.createElement('input'); // one input for all places, outside the plan: a redraw while the camera is open must not lose it
+  Object.assign(picker, { type: 'file', accept: 'image/*', multiple: true, className: 'pl-picker', tabIndex: -1, ariaLabel: 'เลือกรูป' });
+  document.body.appendChild(picker);
+  let shotFor = null, dlgShots = [];
+  const dlgUrls = [];
+  function shoot(tripId, placeId) { shotFor = { tripId, placeId }; picker.value = ''; picker.click(); }
+  picker.addEventListener('change', () => { if (shotFor && picker.files.length) addShots(shotFor.tripId, shotFor.placeId, [...picker.files]); });
+  async function addShots(tripId, placeId, files) {
+    toast('<span class="spin">📷</span> กำลังเปิดรูป...', 0);
+    const items = [];
+    for (const file of files) items.push({ file, ...(await readExif(file) || {}) });
+    const t = await tripOf(tripId), x = placeIn(t, placeId), p = t?.plan;
+    if (!x) return toast('ไม่เจอที่นี่ในแพลนแล้ว', 3000);
+    const n = await savePhotosTo(shotKey(x), items);
+    if (!n) return toast('เปิดรูปไม่ได้ ลองเลือกรูปอื่นนะ', 3000);
+    // a photo taken during the trip, or put here once the day is over, means we were here: pin it, dated by the photo
+    const taken = items.map((q) => q.taken).filter((ms) => ms && p.start && localDay(ms) >= p.start && localDay(ms) <= p.end).sort((a, b) => a - b)[0];
+    const d = dayOf(p, today()), been = tripEnded(t) || (tripOn(t) && (x.day && x.day !== d ? x.day < d : !!taken));
+    let r = null;
+    if (x.pinId) {
+      const pin = await dbGet('pins', x.pinId);
+      if (pin) { await addPinMarker(pin); markVisited(pin); }
+    } else if (been) {
+      const g = items.find((q) => q.lat != null), date = x.day && addDays(p.start, x.day - 1);
+      if (!hasPos(x) && g) await patchPlace(tripId, placeId, (q) => Object.assign(q, { lat: g.lat, lng: g.lng }));
+      r = await pinPlace(tripId, placeId, taken || (date && date !== today() ? Date.parse(`${date}T${x.time || '12:00'}`) : Date.now()));
+    }
+    if (cardFor?.placeId === placeId) hideArrived();
+    await refresh(tripId);
+    toast(`${n === files.length ? `📷 เก็บรูปแล้ว ${n} รูป` : `📷 เก็บได้ ${n} จาก ${files.length} รูป`}${r?.pin ? ' และปักหมุดให้แล้ว' : ''} ✓${x.pinId || r || been ? '' : '<br><small>พอไปถึง รูปจะเข้าไปอยู่ในหมุดให้เอง</small>'}`, 3500);
+  }
+  async function fillShots() { // the photos in the open place dialog
+    const w = el('.pl-shots'), x = w && P && P.plan.places.find((q) => q.id === w.dataset.id);
+    if (!x) return;
+    const l = await photosOf(shotKey(x));
+    if (!w.isConnected) return;
+    dlgUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+    dlgShots = l;
+    w.innerHTML = l.map((ph, i) => {
+      const u = URL.createObjectURL(ph.thumb);
+      dlgUrls.push(u);
+      return `<button type="button" class="ph" data-p="shot" data-i="${i}" aria-label="ดูรูปที่ ${i + 1}"><img src="${u}" alt=""></button>`;
+    }).join('') + `<button type="button" class="ph add" data-p="shoot" data-id="${esc(x.id)}">＋<span>เพิ่มรูป</span></button>`;
+    const b = x.pinId && el('[data-p="arrive"]'); // pinned while the dialog was open
+    if (b) b.outerHTML = btn('pin', '✅ ไปมาแล้ว เปิดหมุด', 'chip', `type="button" data-id="${esc(x.pinId)}"`);
+  }
+  function viewShot(i) {
+    const tripId = P.trip.id, id = el('.pl-shots').dataset.id, photos = dlgShots;
+    current = { pin: null, photos, urls: [], after: async () => { // one was deleted
+      const x = placeIn(await tripOf(tripId), id), pin = x?.pinId && await dbGet('pins', x.pinId);
+      if (pin) { await addPinMarker(pin); if (!photos.length) refreshVisited(); }
+      await refresh(tripId);
+    } };
+    openViewer(i);
+  }
+
+  /* ---- arriving ---- */
+  const waiting = (x) => hasPos(x) && !x.pinId && !x.noAuto;
+  // The nearest planned place wins, pinned or not: standing at one stop must not also pin the next one down the street.
+  function placeAt(p, lat, lng, acc) {
+    const d = dayOf(p, today()), l = p.places.filter((x) => hasPos(x) && !x.noAuto).map((x) => ({ x, m: distM(lat, lng, x.lat, x.lng) })).sort((a, b) => a.m - b.m);
+    const pick = (q) => { const tie = q.filter((v) => v.m <= q[0].m + 15); return tie.find((v) => waiting(v.x))?.x; };
+    const now = l.filter((v) => v.x.day === d && v.m <= 200); // the pin of a big park can be far from its gate
+    const hit = now.length && pick(now);
+    if (hit) return hit;
+    const any = acc <= 80 ? l.filter((v) => v.m <= 80) : []; // not planned for today, or for no day yet: only when we are really on it
+    return any.length && !any.some((v) => v.x.pinId && v.m <= any[0].m + 15) ? pick(any) : null;
+  }
+  async function lookAround() { // iPhones give a web app no position while it is closed, so look whenever it is on the screen
+    if (looking || document.hidden || !db || !autoOn() || denied || Date.now() < quietUntil || !navigator.geolocation || Film.state) return;
+    looking = true;
+    try {
+      const on = (await dbAll('trips')).filter((t) => tripOn(t) && t.plan.places?.some(waiting));
+      if (!on.length) return;
+      const c = await new Promise((res) => navigator.geolocation.getCurrentPosition((p) => { hereIs(p.coords.latitude, p.coords.longitude); res(p.coords); },
+        (e) => { denied = e.code === 1; res(null); }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 }));
+      if (!c) return;
+      rough = c.accuracy > 1000; // "precise location" is off for the app
+      if (c.accuracy > 150 || c.speed > 3) return; // too vague, or only driving past
+      for (const { id } of on) {
+        const t = await tripOf(id), x = t && placeAt(t.plan, c.latitude, c.longitude, c.accuracy);
+        if (!x) continue;
+        const r = await pinPlace(id, x.id);
+        await refresh(id);
+        if (r?.fresh) showArrived(id, x);
+        return;
+      }
+    } finally { looking = false; }
+  }
+  const card = document.createElement('div');
+  card.id = 'arrived';
+  card.className = 'hidden';
+  card.setAttribute('aria-live', 'polite');
+  document.body.appendChild(card);
+  let cardFor = null, cardTimer;
+  function hideArrived() { card.classList.add('hidden'); cardFor = null; clearTimeout(cardTimer); }
+  function showArrived(tripId, x) {
+    cardFor = { tripId, placeId: x.id };
+    card.innerHTML = `<button class="icon" data-ar="close" aria-label="ปิด">✕</button><b>🎉 ถึง ${esc(x.name)} แล้ว</b><p>ปักหมุดให้แล้ว เก็บรูปไว้เลยไหม</p>
+      <div class="row"><button class="primary" data-ar="shoot">📷 เพิ่มรูป</button><button class="ghost" data-ar="open">📍 เปิดหมุด</button><button class="ghost" data-ar="undo">ยังไม่ถึง</button></div>`;
+    card.classList.remove('hidden');
+    clearTimeout(cardTimer);
+    cardTimer = setTimeout(hideArrived, 90e3);
+  }
+  card.addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-ar]')?.dataset.ar, to = cardFor;
+    if (!a || !to) return;
+    if (a === 'shoot') return shoot(to.tripId, to.placeId);
+    hideArrived();
+    if (a === 'close') return;
+    const id = placeIn(await tripOf(to.tripId), to.placeId)?.pinId;
+    if (!id) return;
+    if (a === 'open') { if (P) hide(); const pin = await dbGet('pins', id); map.jumpTo({ center: [pin.lng, pin.lat], zoom: 15 }); return openPin(id); }
+    quietUntil = Date.now() + 20 * 60e3; // wrong guess: don't try the neighbours right away
+    await patchPlace(to.tripId, to.placeId, (q) => { delete q.pinId; q.noAuto = true; });
+    await dbDel('pins', id);
+    pinMarkers.get(id)?.remove();
+    pinMarkers.delete(id);
+    updateCount();
+    refreshVisited();
+    await refresh(to.tripId);
+    toast('เอาหมุดออกแล้ว ไปถึงเมื่อไหร่ แตะที่นั้นในแพลน แล้วกด 📍 ถึงแล้ว ได้เลย', 4500);
+  });
+  document.addEventListener('visibilitychange', lookAround);
+  setInterval(lookAround, 6e4);
+  const early = setInterval(() => { if (db) { clearInterval(early); lookAround(); } }, 700);
   // once every stop of a day has a time, keep the day in clock order
   function sortByTime(day) {
     const l = placesOf(P.plan, day);
@@ -1070,7 +1263,29 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       find(true);
     },
     place: (d) => editPlace(d.id),
-    placeDel: (d) => { if (!confirm('ลบที่นี่ออกจากแพลน?')) return false; drop(P.plan.places, d.id); closeModal(); return true; },
+    placeDel: async (d) => {
+      const x = P.plan.places.find((q) => q.id === d.id), l = x.pinId ? [] : await photosOf(shotKey(x));
+      if (!confirm(l.length ? `ลบที่นี่ และรูป ${l.length} รูปที่ใส่ไว้ ออกจากแพลน? (กู้คืนไม่ได้)` : `ลบที่นี่ออกจากแพลน?${x.pinId ? ' (หมุดและรูปยังอยู่)' : ''}`)) return false;
+      for (const ph of l) await dbDel('photos', ph.id);
+      drop(P.plan.places, d.id);
+      closeModal();
+      return true;
+    },
+    shoot: (d) => shoot(P.trip.id, d.id),
+    shot: (d) => viewShot(+d.i),
+    auto: async () => {
+      if (autoOn() && !denied) { localStorage.setItem(AUTO_KEY, '0'); return render(); }
+      localStorage.setItem(AUTO_KEY, '1');
+      denied = false;
+      quietUntil = 0;
+      render();
+      try { await getPosition(); toast('เปิดแล้ว ✓ ไปถึงที่ไหนในแผน เปิดแอปขึ้นมา หมุดจะปักให้เอง', 4000); } catch (e) {
+        denied = e.code === 1;
+        toast(denied ? 'แอปยังไม่ได้สิทธิ์ดูตำแหน่ง<br><small>iPhone: การตั้งค่า → ความเป็นส่วนตัวและความปลอดภัย → บริการหาตำแหน่งที่ตั้ง → เว็บไซต์ Safari → ขณะใช้แอป</small>' : 'ยังหาตำแหน่งไม่เจอ ลองใหม่ในที่โล่งนะ', 7000);
+      }
+      if (P) render();
+      lookAround();
+    },
     up: (d) => { movePlace(d.id, -1); return true; },
     down: (d) => { movePlace(d.id, 1); return true; },
     chk: (d) => { const x = P.plan.checks[d.k].find((q) => q.id === d.id); x.done = !x.done; return true; },
@@ -1078,18 +1293,20 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     preset: (d) => { P.plan.checks[d.k] = CHECKS[d.k].pre.map((t) => ({ id: uid(), t, done: false })); return true; },
     use: () => { activeTrip.set(P.trip.id); updateCount(); toast('หมุดใหม่จะเข้าทริปนี้ ✓'); render(); },
     route: () => { const id = P.trip.id; hide(); showRoute(id); },
-    pin: (d) => { hide(); openPin(d.id); },
+    pin: (d) => { hide(); hideArrived(); openPin(d.id); },
     arrive: async (d) => { // turn a planned stop into a real pin, which is where photos and spending go
       const { trip, plan } = P, x = plan.places.find((q) => q.id === d.id);
-      let at = x;
       if (!hasPos(x)) {
-        try { at = await getPosition(); } catch { toast('ที่นี่ยังไม่มีตำแหน่ง และหาตำแหน่งเราไม่เจอ', 3500); return false; }
+        try { const at = await getPosition(); Object.assign(x, { lat: at.lat, lng: at.lng }); } catch { toast('ที่นี่ยังไม่มีตำแหน่ง และหาตำแหน่งเราไม่เจอ', 3500); return false; }
+        await dbPut('trips', trip);
       }
       hide();
-      const pin = await createPin(at.lat, at.lng, x.name, { tripId: trip.id });
-      x.pinId = pin.id;
-      if (!hasPos(x)) Object.assign(x, { lat: at.lat, lng: at.lng });
-      await dbPut('trips', trip);
+      hideArrived();
+      toast('<span class="spin">📍</span> กำลังปักหมุด...', 0);
+      const { pin } = await pinPlace(trip.id, x.id);
+      map.flyTo({ center: [pin.lng, pin.lat], zoom: 15, speed: 1.4 });
+      openPin(pin.id);
+      toast('ปักหมุดแล้ว 📍');
       return false;
     },
   };

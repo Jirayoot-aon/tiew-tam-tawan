@@ -108,6 +108,26 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .pl-empty div { font-size: 46px; }
 .pl-mark { min-width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; border: 3px solid var(--ink); background: var(--c); box-shadow: 2px 2px 0 var(--ink); color: #fff; font: 700 14px 'Mali', sans-serif; text-shadow: 1px 1px 0 var(--ink), -1px 0 0 var(--ink), 0 -1px 0 var(--ink); cursor: pointer; }
 
+/* photos of a planned place, and pinning by itself on arrival */
+.pl-cam { position: relative; flex: none; align-self: flex-start; width: 50px; height: 50px; border: 2.5px solid var(--ink); border-radius: 14px; background: var(--lilac); box-shadow: var(--pop-s); padding: 0; font-size: 21px; }
+.pl-cam img { width: 100%; height: 100%; object-fit: cover; border-radius: 11px; display: block; }
+.pl-cam i { position: absolute; right: -5px; bottom: -6px; min-width: 21px; height: 21px; padding: 0 4px; display: grid; place-items: center; border: 2px solid var(--ink); border-radius: 999px; background: var(--sun); font: 700 12px 'Mali', sans-serif; }
+.pl-shots { min-height: 78px; margin-bottom: 12px; }
+.pl-picker { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.pl-auto { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: var(--paper); border: 2.5px solid var(--ink); border-radius: 16px; padding: 7px 12px; margin-bottom: 10px; }
+.pl-auto b { display: block; font-size: 14px; }
+.pl-auto small { color: var(--muted); }
+.pl-auto > i { flex: none; position: relative; width: 46px; height: 27px; border: 2.5px solid var(--ink); border-radius: 999px; background: #e8dfcc; transition: background .2s; }
+.pl-auto > i::after { content: ""; position: absolute; box-sizing: border-box; left: 2px; top: 2px; width: 18px; height: 18px; border: 2.5px solid var(--ink); border-radius: 50%; background: #fff; transition: left .2s; }
+.pl-auto.on > i { background: var(--mint); }
+.pl-auto.on > i::after { left: 21px; }
+#arrived { position: fixed; z-index: 19; top: calc(68px + var(--safe-t)); left: 12px; right: 12px; max-width: 440px; margin: 0 auto; background: var(--mint); border: var(--line); border-radius: 22px; box-shadow: var(--pop); padding: 12px 14px; animation: up .3s cubic-bezier(.3, 1.3, .5, 1); }
+#arrived > b { display: block; padding-right: 46px; font-size: 17px; line-height: 1.35; overflow-wrap: anywhere; }
+#arrived p { margin: 2px 0 10px; font-size: 14px; }
+#arrived .row { flex-wrap: nowrap; gap: 7px; }
+#arrived .row button { flex: 1 1 auto; padding: 9px 5px; font-size: 14px; white-space: nowrap; }
+#arrived .icon { position: absolute; right: 9px; top: 9px; width: 36px; height: 36px; padding: 0; display: grid; place-items: center; }
+
 /* the summary, and the map in (almost) full screen */
 .pl-panel.on-map.low { top: calc(100% - var(--nav) - 178px); }
 .pl-full { display: none; }

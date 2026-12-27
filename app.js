@@ -386,8 +386,25 @@ function setPending(list) {
   $('#pendingText').textContent = `📷 มีรูปรอใส่ ${list.length} รูป — ค้นหาชื่อที่ หรือกด 🎯 เลือกบนแผนที่ แล้วปักหมุด`;
 }
 
+async function fillPin({ id, lat, lng }) { // the city and country of a pin that is already saved
+  const { area, road, country, cc } = await reverseGeocode(lat, lng), p = await dbGet('pins', id);
+  if (!p) return;
+  const more = { area: area || p.area, road, country, cc: cc || p.cc }, other = more.cc !== p.cc;
+  await dbPut('pins', Object.assign(p, more));
+  if (current?.pin?.id !== id) return;
+  Object.assign(current.pin, more);
+  if (other && !body.contains(document.activeElement)) openPin(id); // money, language and emergency numbers go by country
+}
 async function createPin(lat, lng, knownName, opts = {}) {
-  const pin = { id: uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: opts.tripId ?? activeTrip.get() };
+  const pin = { id: opts.id || uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: opts.tripId ?? activeTrip.get() };
+  if (opts.known) { // a place from the plan: save it at once, the phone may go back into the pocket or have no signal
+    Object.assign(pin, opts.known, { name: knownName });
+    await dbPut('pins', pin);
+    await addPinMarker(pin);
+    updateCount();
+    fillPin(pin).catch(() => {}).then(() => markVisited(pin)); // offline: tried again when the app next starts
+    return pin;
+  }
   toast('<span class="spin">🌏</span> กำลังดูว่าที่นี่คือที่ไหน...', 0);
   try { Object.assign(pin, await reverseGeocode(lat, lng)); } catch { /* offline: keep defaults */ }
   if (knownName) pin.name = knownName; // pinned from a map icon / search: keep the place's own name
@@ -1237,6 +1254,7 @@ $('#vDel').addEventListener('click', async () => {
   const [p] = current.photos.splice(viewIdx, 1);
   await dbDel('photos', p.id);
   closeViewer();
+  if (current.after) return current.after(); // opened from a place in the plan: there is no pin sheet to redraw
   renderPhotos();
   addPinMarker(current.pin);
   if (!current.photos.length) refreshVisited();
@@ -1902,7 +1920,9 @@ async function renameTrip(id) {
 }
 async function deleteTrip(id) {
   const t = await dbGet('trips', id);
-  if (!confirm(`ลบทริป “${t.name}”? (แพลน การจอง งบ และเช็คลิสต์ของทริปนี้จะหายไป ส่วนหมุด รูป และค่าใช้จ่ายในหมุดยังอยู่)`)) return;
+  const waiting = (await Promise.all((t.plan?.places || []).filter((x) => !x.pinId).map((x) => photosOf(`place:${x.id}`)))).flat(); // put on a place that never became a pin
+  if (!confirm(`ลบทริป “${t.name}”? (แพลน การจอง งบ และเช็คลิสต์ของทริปนี้จะหายไป${waiting.length ? ` รวมทั้งรูป ${waiting.length} รูปที่ใส่ในแผนแต่ยังไม่ได้ปักหมุด` : ''} ส่วนหมุด รูป และค่าใช้จ่ายในหมุดยังอยู่)`)) return;
+  for (const ph of waiting) await dbDel('photos', ph.id);
   for (const p of await dbAll('pins')) if (p.tripId === id) { p.tripId = ''; await dbPut('pins', p); }
   await dbDel('trips', id);
   if (activeTrip.get() === id) activeTrip.set('');
@@ -2105,6 +2125,7 @@ async function markVisitedNow(pin) {
     const a = await fetchArea(pin.lat, pin.lng);
     if (!a) return;
     if (!(await dbGet('areas', a.id))) await dbPut('areas', a);
+    if (!(pin = await dbGet('pins', pin.id))) return; // that took a while: keep what was written meanwhile
     pin.areaId = a.id;
     pin.cc = pin.cc || a.cc;
     await dbPut('pins', pin);
@@ -2187,6 +2208,7 @@ map.on('click', 'visited-fill', (e) => {
   await refreshVisited();
   // colour older pins too (one boundary lookup per second in the background)
   for (const p of pins) {
+    if (!p.country) fillPin(p).catch(() => {}); // pinned with no signal
     if (!p.areaId || !(await dbGet('areas', p.areaId)) || (p.cc && !(await dbGet('areas', `cc:${p.cc}`)))) markVisited(p);
   }
 })();

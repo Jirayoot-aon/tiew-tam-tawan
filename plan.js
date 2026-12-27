@@ -175,7 +175,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   const root = document.createElement('div');
   root.id = 'plan';
   root.className = 'hidden';
-  root.innerHTML = '<div class="pl-top"></div><div class="pl-panel"><div class="pl-grab" data-p="grab"></div><div class="pl-body"></div></div><nav class="pl-nav"></nav><div class="pl-modal hidden"></div>';
+  root.innerHTML = '<div class="pl-top"></div><div class="pl-panel"><div class="pl-grab" data-p="grab"></div><button class="chip pl-full" data-p="low"></button><div class="pl-body"></div></div><nav class="pl-nav"></nav><div class="pl-modal hidden"></div>';
   document.body.appendChild(root);
   const el = (s) => root.querySelector(s);
   const panel = el('.pl-panel'), box = el('.pl-body'), modalEl = el('.pl-modal');
@@ -205,8 +205,10 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     closeSheet();
     clearRoute();
     searchMarker?.remove(); searchMarker = null; // and its popup
-    P = { trip, plan: trip.plan, ro, tab, day: Math.max(1, dayOf(trip.plan, today())), by: 'cat', bcat: '', exp: [], pins: [], mine: ro && !!db && (await dbAll('trips')).length > 0 };
+    P = { trip, plan: trip.plan, ro, tab, day: Math.max(1, dayOf(trip.plan, today())), pview: '', focus: 0, by: 'cat', bcat: '', exp: [], pins: [], mine: ro && !!db && (await dbAll('trips')).length > 0 };
     await loadSpent();
+    clearMap(); roadFail.clear(); // maybe there is internet again
+    panel.classList.remove('low', 'tall');
     document.body.classList.add('planning');
     root.classList.toggle('ro', ro);
     root.classList.remove('hidden');
@@ -241,11 +243,13 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const onMap = P.tab === 'places' || P.tab === 'days';
     panel.classList.toggle('on-map', onMap);
     if (!onMap) panel.classList.remove('tall');
-    const y = box.scrollTop;
+    if (!onMap) panel.classList.remove('low');
+    const y = box.scrollTop, x = el('.pl-days')?.scrollLeft || 0;
     box.innerHTML = (ro ? `<div class="pl-copy"><b>📥 ทริปจากลิงก์</b>${P.mine ? btn('merge', '➕ เพิ่มเข้าทริปที่มีอยู่', 'primary') : ''}${btn('copy', P.mine ? 'แยกเป็นทริปใหม่' : '➕ คัดลอกไปที่ทริปของฉัน', P.mine ? 'ghost' : 'primary')}</div>` : '')
       + { over: vOver, places: vPlaces, days: vDays, money: vMoney, checks: vChecks }[P.tab]()
-      + (onMap ? '<p class="note">แผนที่ © OpenStreetMap · OpenFreeMap · ระยะทางและเวลาเป็นค่าประมาณ</p>' : '');
+      + (onMap ? '<p class="note">แผนที่ © OpenStreetMap · OpenFreeMap · เส้นทาง FOSSGIS · ระยะทางและเวลาเป็นค่าประมาณ ไม่รวมรถติด</p>' : '');
     box.scrollTop = top ? 0 : y;
+    if (el('.pl-days')) el('.pl-days').scrollLeft = x;
     if (onMap) drawMap(); else clearMap();
   }
 
@@ -334,21 +338,138 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   /* ---- places + days ---- */
   const placesOf = (p, d) => p.places.filter((x) => (x.day || 0) === d);
   const hasPos = (x) => Number.isFinite(x.lat) && Number.isFinite(x.lng);
-  const roadM = (a, b) => distM(a.lat, a.lng, b.lat, b.lng) * 1.3;
-  function dayM(list) { const q = list.filter(hasPos); let m = 0; for (let i = 1; i < q.length; i++) m += roadM(q[i - 1], q[i]); return m; }
-  const tripKm = (p) => { let m = 0; for (let d = 1; d <= nDays(p); d++) m += dayM(placesOf(p, d)); return Math.round(m / 1000); };
+  function dayM(list) { const q = list.filter(hasPos); let m = 0; for (let i = 1; i < q.length; i++) m += hop(q[i - 1], q[i]).m; return m; }
+  const tripKm = (p) => Math.round(sumLegs(chain(p).legs).m / 1000);
   const badge = (txt, c) => `<span class="pl-num" style="--c:${c}">${txt}</span>`;
   function placeRow(x, num) {
     return `<button class="pl-place" data-p="place" data-id="${esc(x.id)}">${num}<span class="pl-pt"><b>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(x.name)}${x.pinId ? ' ✅' : ''}</b>
       <small>${esc(x.icon || '📍')} ${esc(x.sub || (hasPos(x) ? '' : 'ยังไม่มีตำแหน่ง'))}</small>${x.note ? `<em>📝 ${esc(x.note)}</em>` : ''}</span></button>`;
   }
-  function vPlaces() {
+  /* ---- the way the trip goes: stops in order, and how to get from one to the next ---- */
+  // places of a day plus the airports of that day's flights, in the order they happen
+  function stopsOf(p, d) {
+    const n = nDays(p), date = n ? addDays(p.start, d - 1) : '', l = placesOf(p, d).filter(hasPos).map((x) => ({ lat: x.lat, lng: x.lng, d, x }));
+    let front = 0;
+    for (const b of date ? p.books.filter((q) => q.type === 'flight').sort(byWhen) : []) {
+      const a = AIR[b.from], z = AIR[b.to], dep = b.date === date, arr = (b.date2 || b.date) === date;
+      if (!a || !z || (!dep && !arr)) continue;
+      const add = [], t = dep ? b.dep : b.arr;
+      if (dep) add.push({ lat: a.lat, lng: a.lng, d, air: b.from });
+      if (arr) add.push({ lat: z.lat, lng: z.lng, d, air: b.to, from: a, b });
+      const later = t ? l.findIndex((s) => s.x?.time && s.x.time > t) : -1, timed = t && l.some((s) => s.x?.time);
+      const first = later < 0 && !timed && (dep && arr ? d === 1 || (d < n && b.dep && b.dep < '12:00') : arr);
+      l.splice(later >= 0 ? later : first ? front : l.length, 0, ...add);
+      if (first) front += add.length;
+    }
+    return l;
+  }
+  function chain(p, only = 0) { // the whole trip, or only one day
+    const stops = [], legs = [];
+    for (let d = only || 1; d <= (only || nDays(p)); d++) stops.push(...stopsOf(p, d));
+    let no = 0;
+    stops.forEach((b, i) => {
+      if (b.x) b.no = ++no;
+      const a = b.from || stops[i - 1];
+      if (!a) return;
+      const m = distM(a.lat, a.lng, b.lat, b.lng);
+      if (m < 30) return;
+      legs.push(b.leg = { a, b, d: b.d, k: b.from ? 'air' : m > 1.5e6 ? 'far' : 'road', foot: m <= 1500 });
+    });
+    return { stops, legs };
+  }
+  // roads already looked up, kept on the phone so the plan also works with no internet
+  const ROAD_KEY = 'plan-roads', LEG = new Map(), roadFail = new Set();
+  let ROADS = {}, roadJob = 0, roadAt = 0;
+  const ll5 = (x) => `${x.lng.toFixed(5)},${x.lat.toFixed(5)}`;
+  const learn = (key) => { const [mode, ...q] = key.split(';'); ROADS[key].l.forEach((v, i) => LEG.set(`${mode};${q[i]};${q[i + 1]}`, v)); };
+  try { ROADS = JSON.parse(localStorage.getItem(ROAD_KEY)) || {}; Object.keys(ROADS).forEach(learn); } catch { ROADS = {}; }
+  function keepRoads() {
+    const by = Object.entries(ROADS).sort((a, b) => b[1].t - a[1].t);
+    for (const n of [80, 30, 10]) { try { localStorage.setItem(ROAD_KEY, JSON.stringify(Object.fromEntries(by.slice(0, n)))); return; } catch { /* full: keep fewer */ } }
+  }
+  function hop(a, b) { // metres and seconds between two stops: by road if we know it, a guess if not
+    const m = distM(a.lat, a.lng, b.lat, b.lng), foot = m <= 1500, r = LEG.get(`${foot ? 'foot' : 'car'};${ll5(a)};${ll5(b)}`);
+    return r ? { foot, m: r[0], s: r[1], real: true } : { foot, m: m * 1.3, s: (m * 1.3) / (foot ? 1.25 : m > 3e4 ? 17 : m > 1e4 ? 11 : 7) }; // long drives use faster roads
+  }
+  const fmtS = (s) => fmtMin(Math.max(1, s < 5400 ? Math.round(s / 60) : Math.round(s / 300) * 5));
+  const hopTxt = (h) => `${h.foot ? '🚶' : '🚗'} ${fmtDist(h.m)} · ${h.real ? '' : 'ราว '}${fmtS(h.s)}`;
+  const sumLegs = (legs) => legs.filter((g) => g.k === 'road').reduce((t, g) => { const h = hop(g.a, g.b); return { m: t.m + h.m, s: t.s + h.s }; }, { m: 0, s: 0 });
+  function runsOf(legs) { // legs that can be asked for together: same day, same way of travelling
+    const runs = [];
+    legs.forEach((g, i) => {
+      if (g.k !== 'road') return;
+      const r = runs.at(-1), q = legs[i - 1];
+      if (r && r.last === q && q.b === g.a && r.foot === g.foot && r.d === g.d && q.a.d === g.d && r.legs.length < 20) { r.legs.push(g); r.last = g; }
+      else runs.push({ legs: [g], last: g, foot: g.foot, d: g.d });
+    });
+    for (const r of runs) r.key = [r.foot ? 'foot' : 'car', ll5(r.legs[0].a), ...r.legs.map((g) => ll5(g.b))].join(';');
+    return runs;
+  }
+  async function loadRoads(runs) { // free OpenStreetMap routing (FOSSGIS): one request a second
+    const my = ++roadJob;
+    for (const { key, foot } of runs) {
+      if (ROADS[key] || roadFail.has(key)) continue;
+      await new Promise((r) => setTimeout(r, Math.max(0, roadAt + 1100 - Date.now())));
+      if (my !== roadJob || !P) return;
+      roadAt = Date.now();
+      try {
+        const j = await fetchJSON(`https://routing.openstreetmap.de/${foot ? 'routed-foot/route/v1/foot' : 'routed-car/route/v1/driving'}/${key.split(';').slice(1).join(';')}?overview=full&geometries=polyline`, undefined, 15000);
+        if (j.code !== 'Ok' || !j.routes?.[0] || j.waypoints.some((w) => w.distance > 3000)) throw new Error('no route');
+        ROADS[key] = { g: j.routes[0].geometry, l: j.routes[0].legs.map((g) => [Math.round(g.distance), Math.round(g.duration)]), t: Date.now() };
+        learn(key);
+        keepRoads();
+      } catch { roadFail.add(key); continue; } // the dashed guess stays
+      if (my !== roadJob || !P) return;
+      paintLines();
+      render();
+    }
+  }
+  function unpoly(s) { // Google's "encoded polyline" → [[lng, lat]]
+    const out = [];
+    let i = 0, lat = 0, lng = 0;
+    const next = () => { let r = 0, k = 0, c; do { c = s.charCodeAt(i++) - 63; r |= (c & 31) << k; k += 5; } while (c >= 32); return r & 1 ? ~(r >> 1) : r >> 1; };
+    while (i < s.length) { lat += next(); lng += next(); out.push([lng / 1e5, lat / 1e5]); }
+    return out;
+  }
+
+  /* ---- the summary: every day in order, next to the whole route on the map ---- */
+  const viewSeg = () => `<div class="pl-seg">${btn('pview', '🗺️ แผนสรุป', P.pview === 'sum' ? 'on' : '', 'data-k="sum"')}${btn('pview', '⭐ รายการที่เก็บ', P.pview === 'list' ? 'on' : '', 'data-k="list"')}</div>`;
+  function vSum() {
+    const { plan: p, ro } = P, n = nDays(p), { stops, legs } = chain(p), tot = sumLegs(legs), air = legs.filter((g) => g.k === 'air').length, loose = placesOf(p, 0).length;
+    const chips = Array.from({ length: n }, (_, i) => i + 1).map((k) => { const dt = addDays(p.start, k - 1); return btn('focus', `<small>วันที่ ${k}</small><b>${fmt(dt, { day: 'numeric' })}</b><small>${fmt(dt, { weekday: 'short' })}</small>`, k === P.focus ? 'on' : '', `data-d="${k}" style="--c:${dayColor(k)}"`); }).join('');
+    const dayCard = (d) => {
+      const date = addDays(p.start, d - 1), t = sumLegs(legs.filter((g) => g.d === d)), mine = stops.filter((s) => s.d === d), blind = placesOf(p, d).filter((x) => !hasPos(x));
+      const ev = events(p, date).filter((e) => { const b = p.books.find((q) => q.id === e.id); return b.type !== 'stay' && !(b.type === 'flight' && AIR[b.from] && AIR[b.to]); });
+      const sleep = p.books.filter((b) => b.type === 'stay' && b.date <= date && b.date2 > date);
+      const legRow = (g) => {
+        if (!g) return '';
+        if (g.k === 'road') return `<span class="pl-lg">${hopTxt(hop(g.a, g.b))}</span>`;
+        if (g.k === 'far') return '<span class="pl-lg">🌏 ไกลมาก ยังไม่ได้ใส่เที่ยวบิน</span>';
+        const b = g.b.b, len = flightLen(b);
+        return `<span class="pl-lg">✈️ ${[[b.name, b.no].filter(Boolean).map(esc).join(' '), b.dep && b.arr ? `${esc(b.dep)} → ${esc(b.arr)}` : '', len ? fmtMin(len) : ''].filter(Boolean).join(' · ') || 'บิน'}</span>`;
+      };
+      const row = (num, x) => `<button class="pl-stop" data-p="place" data-id="${esc(x.id)}">${num}<span>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(x.name)}${x.pinId ? ' ✅' : ''}</span></button>`;
+      return `<section class="pl-sum" data-day="${d}" style="--c:${dayColor(d)}"><button class="pl-sumh" data-p="focus" data-d="${d}"><b>วันที่ ${d} · ${fmtW(date)}</b><small>${t.m ? `🛣️ ${fmtDist(t.m)} · ${fmtS(t.s)}` : ''}</small></button>
+        ${ev.map((e) => `<div class="pl-stop"><span>${e.ic} ${e.t ? `<b>${esc(e.t)}</b> ` : ''}${esc(e.txt)}</span></div>`).join('')}
+        ${mine.map((s) => legRow(s.leg) + (s.x ? row(badge(s.no, dayColor(d)), s.x) : `<div class="pl-stop">${badge('✈️', '#fff')}<span>สนามบิน${esc(AIR[s.air].name)} (${esc(s.air)})</span></div>`)).join('')}
+        ${blind.map((x) => row(badge('–', dayColor(d)), x)).join('')}
+        ${mine.length || blind.length || ev.length ? '' : `<p class="muted">ยังว่างอยู่ ${btn('goday', '＋ ใส่ที่เที่ยว', 'chip pl-edit', `data-d="${d}"`)}</p>`}
+        ${sleep.map((b) => `<div class="pl-stop pl-zz"><span>🌙 นอนที่ ${esc(b.name || 'ที่พัก')}</span></div>`).join('')}</section>`;
+    };
+    return `<div class="pl-days">${btn('focus', '<small>ดู</small><b>🗺️</b><small>ทั้งทริป</small>', P.focus ? '' : 'on', 'data-d="0" style="--c:#ffd84d"')}${chips}</div>
+      <div class="pl-stats pl-3"><div class="pl-stat" style="--c:#7be0b5"><small>ระยะทางรวม</small><b>${tot.m ? `${tot.m < 1e5 ? (tot.m / 1000).toFixed(1) : Math.round(tot.m / 1000)} กม.` : '–'}</b></div><div class="pl-stat" style="--c:#8fd3ff"><small>เวลาบนถนน</small><b>${tot.s ? fmtS(tot.s).replace(' นาที', ' น.') : '–'}</b></div><div class="pl-stat" style="--c:#ffb9a3"><small>แวะ${air ? ` · บิน ${air}` : ''}</small><b>${p.places.length - loose} ที่</b></div></div>
+      ${Array.from({ length: n }, (_, i) => dayCard(i + 1)).join('')}
+      ${loose ? `<p class="muted">⭐ อีก ${loose} ที่ยังไม่ลงวัน ดูได้ใน “รายการที่เก็บ”</p>` : ''}`;
+  }  function vPlaces() {
     const { plan: p, ro } = P, saved = placesOf(p, 0), n = nDays(p);
+    P.pview ||= p.places.some((x) => x.day) && n ? 'sum' : 'list';
+    if (P.pview === 'sum' && n) return viewSeg() + vSum();
+    const no = new Map(chain(p).stops.filter((s) => s.x).map((s) => [s.x, s.no])); // same numbers as on the map
     const days = Array.from({ length: n }, (_, i) => i + 1).filter((d) => placesOf(p, d).length);
-    return `${ro ? '' : btn('add', '🔎 หาที่อยากไป แล้วเก็บไว้', 'primary pl-wide', 'data-day="0"')}
+    return `${n ? viewSeg() : ''}${ro ? '' : btn('add', '🔎 หาที่อยากไป แล้วเก็บไว้', 'primary pl-wide', 'data-day="0"')}
       <div class="pl-sec">⭐ ที่เก็บไว้ ยังไม่ลงวัน <i class="tag">${saved.length}</i></div>
       ${saved.map((x) => placeRow(x, badge('★', dayColor(0)))).join('') || `<p class="muted">${p.places.length ? 'ลงแผนครบทุกที่แล้ว 🎉' : 'ยังไม่มี ลองค้นชื่อที่เที่ยวหรือร้านที่อยากไป'}</p>`}
-      ${days.map((d) => `<div class="pl-sec">${badge(d, dayColor(d))} วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}</div>${placesOf(p, d).map((x) => placeRow(x, badge(d, dayColor(d)))).join('')}`).join('')}`;
+      ${days.map((d) => `<div class="pl-sec">${badge(d, dayColor(d))} วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}</div>${placesOf(p, d).map((x) => placeRow(x, badge(no.get(x) || '–', dayColor(d)))).join('')}`).join('')}`;
   }
   // flights, check-ins and car pick-ups that belong on a date
   function events(p, date) {
@@ -376,7 +497,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const rows = list.map((x, i) => {
       let leg = '';
       if (hasPos(x)) {
-        if (prev) leg = `<a class="pl-hop" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${prev.lat},${prev.lng}&destination=${x.lat},${x.lng}">↓ ${fmtDist(roadM(prev, x))} · ${travelHint(distM(prev.lat, prev.lng, x.lat, x.lng))} <u>ดูทาง</u></a>`;
+        if (prev) leg = `<a class="pl-hop" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${prev.lat},${prev.lng}&destination=${x.lat},${x.lng}">↓ ${hopTxt(hop(prev, x))} <u>ดูทาง</u></a>`;
         prev = x;
       }
       return `${leg}<div class="pl-row">${placeRow(x, badge(hasPos(x) ? ++k : '–', dayColor(d)))}<span class="pl-move pl-edit">${btn('up', '▲', '', `data-id="${esc(x.id)}" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}`)}${btn('down', '▼', '', `data-id="${esc(x.id)}" aria-label="เลื่อนลง" ${i < list.length - 1 ? '' : 'disabled'}`)}</span></div>`;
@@ -437,8 +558,10 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     marks.forEach((m) => m.remove());
     marks = [];
     mapKey = '';
-    for (const id of ['plan-line', 'plan-line-c', 'plan-air']) if (map.getLayer(id)) map.removeLayer(id);
-    for (const id of ['plan-line', 'plan-air']) if (map.getSource(id)) map.removeSource(id);
+    view = null;
+    roadJob++; // stop asking for roads nobody is looking at
+    for (const id of ['plan-arrow', 'plan-line', 'plan-line-c', 'plan-est', 'plan-air']) if (map.getLayer(id)) map.removeLayer(id);
+    for (const id of ['plan-line', 'plan-est', 'plan-air']) if (map.getSource(id)) map.removeSource(id);
   }
   function arc(a, b) { // great circle, longitudes unwrapped so it can cross the date line
     const R = Math.PI / 180, v = ({ lat, lng }) => [Math.cos(lat * R) * Math.cos(lng * R), Math.cos(lat * R) * Math.sin(lng * R), Math.sin(lat * R)];
@@ -452,60 +575,93 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     }
     return out;
   }
+  // the line of the trip: real roads once they are loaded, a dashed guess until then, dashed arcs for flights
+  let view = null; // what is on the map now: { runs, legs, marks: [{ m, ds }], pts: [{ c, d }] }
+  const fc = (f) => ({ type: 'FeatureCollection', features: f });
+  const lineOf = (coordinates, d) => ({ type: 'Feature', properties: { c: dayColor(d), d }, geometry: { type: 'LineString', coordinates } });
+  function paintLines() {
+    if (!view || !map.getSource('plan-line')) return;
+    const solid = [], est = [];
+    for (const r of view.runs) {
+      const k = ROADS[r.key];
+      if (k) solid.push(lineOf([[r.legs[0].a.lng, r.legs[0].a.lat], ...unpoly(k.g), [r.legs.at(-1).b.lng, r.legs.at(-1).b.lat]], r.d));
+      else for (const g of r.legs) est.push(lineOf([[g.a.lng, g.a.lat], [g.b.lng, g.b.lat]], r.d));
+    }
+    for (const g of view.legs) if (g.k === 'far') est.push(lineOf(arc(g.a, g.b), g.d));
+    map.getSource('plan-line').setData(fc(solid));
+    map.getSource('plan-est').setData(fc(est));
+  }
+  function arrowImage() { // a small white chevron that shows which way the line goes
+    if (map.hasImage('plan-arrow')) return;
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = c.height = 32;
+    g.lineCap = g.lineJoin = 'round';
+    for (const [w, col] of [[9, '#2b2140'], [5, '#fff']]) { g.lineWidth = w; g.strokeStyle = col; g.beginPath(); g.moveTo(12, 8); g.lineTo(21, 16); g.lineTo(12, 24); g.stroke(); }
+    map.addImage('plan-arrow', g.getImageData(0, 0, 32, 32), { pixelRatio: 2 });
+  }
   function drawMap() {
     if (!mapReady) return;
-    const { plan: p, tab, day } = P, n = nDays(p), pts = [], lines = [], air = [];
-    const key = `${tab}|${tab === 'days' ? day : ''}|${JSON.stringify(p.places.map((x) => [x.id, x.lat, x.day]))}|${p.start}|${p.books.map((b) => [b.from, b.to, b.date, b.date2]).join()}`;
+    const { plan: p, tab, day } = P, one = tab === 'days';
+    const key = `${tab}|${one ? day : ''}|${JSON.stringify(p.places.map((x) => [x.id, x.lat, x.lng, x.day, x.time]))}|${p.start}|${p.end}|${p.books.map((b) => [b.from, b.to, b.date, b.date2, b.dep, b.arr]).join()}`;
     if (key === mapKey) return;
     clearMap();
     mapKey = key;
-    const mark = (lng, lat, txt, c, id) => {
+    const { stops, legs } = chain(p, one ? day : 0), loose = one ? [] : placesOf(p, 0).filter(hasPos), known = stops.filter((s) => s.x);
+    view = { legs, runs: runsOf(legs), marks: [], pts: [] };
+    const mark = (at, txt, c, d, id) => {
+      const near = view.marks.find((q) => distM(q.lat, q.lng, at.lat, at.lng) < 40); // same hotel on two days: one marker, both numbers
+      if (near) { near.ds.add(d); if (txt !== '✈️' && near.m.textContent !== '✈️') { near.m.textContent += `·${txt}`; near.m.classList.add('wide'); } return; }
       const m = document.createElement('div');
       m.className = 'pl-mark';
       m.style.setProperty('--c', c);
       m.textContent = txt;
       if (id) m.addEventListener('click', (e) => { e.stopPropagation(); editPlace(id); });
-      marks.push(new maplibregl.Marker({ element: m }).setLngLat([lng, lat]).addTo(map));
-      pts.push([lng, lat]);
+      const mk = new maplibregl.Marker({ element: m }).setLngLat([at.lng, at.lat]).addTo(map);
+      marks.push(mk);
+      view.marks.push({ m, lat: at.lat, lng: at.lng, ds: new Set([d]) });
     };
-    for (let d = tab === 'days' ? day : 0; d <= (tab === 'days' ? day : n); d++) {
-      const l = placesOf(p, d).filter(hasPos);
-      l.forEach((x, i) => mark(x.lng, x.lat, tab === 'days' ? i + 1 : d || '★', dayColor(d), x.id));
-      if (d && l.length > 1) lines.push({ type: 'Feature', properties: { c: dayColor(d) }, geometry: { type: 'LineString', coordinates: l.map((x) => [x.lng, x.lat]) } });
+    for (const s of stops) {
+      mark(s, s.x ? s.no : '✈️', s.x ? dayColor(s.d) : '#fff', s.d, s.x?.id);
+      // with places on the map, stay zoomed in on them instead of on the whole flight
+      if (s.x || !known.length || known.some((q) => distM(q.lat, q.lng, s.lat, s.lng) < 3e5)) view.pts.push({ c: [s.lng, s.lat], d: s.d });
     }
-    if (tab === 'days' && n) {
-      const date = addDays(p.start, day - 1);
-      for (const b of p.books) {
-        const a = AIR[b.from], z = AIR[b.to];
-        if (b.type !== 'flight' || !a || !z || (b.date !== date && b.date2 !== date)) continue;
-        const line = arc(a, z), end = line[line.length - 1];
-        air.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
-        // with places on the map, stay zoomed in on them instead of on the whole flight
-        const keep = pts.length;
-        mark(a.lng, a.lat, '🛫', '#fff'); mark(end[0], end[1], '🛬', '#fff');
-        if (keep) pts.length = keep;
-      }
+    for (const x of loose) { mark(x, '★', dayColor(0), 0, x.id); if (!known.length) view.pts.push({ c: [x.lng, x.lat], d: 0 }); }
+    const layout = { 'line-cap': 'round', 'line-join': 'round' }, w = (a, b) => ['interpolate', ['linear'], ['zoom'], 5, a, 13, b];
+    const all = map.getStyle().layers, last = all.findLastIndex((l) => (l.type === 'line' || l.type === 'fill') && l['source-layer']), under = all[last + 1]?.id; // over the roads, under the names
+    for (const id of ['plan-line', 'plan-est']) map.addSource(id, { type: 'geojson', data: fc([]) });
+    map.addSource('plan-air', { type: 'geojson', data: fc(legs.filter((g) => g.k === 'air').map((g) => lineOf(arc(g.a, g.b), g.d))) });
+    const c = ['get', 'c'];
+    map.addLayer({ id: 'plan-air', type: 'line', source: 'plan-air', layout, paint: { 'line-color': '#2b2140', 'line-width': 3.5, 'line-dasharray': [1.5, 2] } }, under);
+    map.addLayer({ id: 'plan-est', type: 'line', source: 'plan-est', layout, paint: { 'line-color': c, 'line-width': w(3, 4.5), 'line-dasharray': [1, 2] } }, under);
+    map.addLayer({ id: 'plan-line-c', type: 'line', source: 'plan-line', layout, paint: { 'line-color': '#2b2140', 'line-width': w(6.5, 10) } }, under);
+    map.addLayer({ id: 'plan-line', type: 'line', source: 'plan-line', layout, paint: { 'line-color': c, 'line-width': w(3.5, 6) } }, under);
+    arrowImage();
+    map.addLayer({ id: 'plan-arrow', type: 'symbol', source: 'plan-line', layout: { 'symbol-placement': 'line', 'symbol-spacing': 70, 'icon-image': 'plan-arrow', 'icon-size': w(.7, .95), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }, under);
+    paintLines();
+    focusMap();
+    loadRoads(view.runs);
+  }
+  // one day in full colour, the others faint; 0 = the whole trip
+  function focusMap() {
+    if (!view) return;
+    const f = P.tab === 'places' && P.pview === 'sum' ? P.focus : 0;
+    for (const [id, prop] of [['plan-line', 'line-opacity'], ['plan-line-c', 'line-opacity'], ['plan-est', 'line-opacity'], ['plan-air', 'line-opacity'], ['plan-arrow', 'icon-opacity']]) {
+      if (map.getLayer(id)) map.setPaintProperty(id, prop, f ? ['case', ['==', ['get', 'd'], f], 1, 0.18] : 1);
     }
-    const src = (id, f) => map.addSource(id, { type: 'geojson', data: { type: 'FeatureCollection', features: f } });
-    const layout = { 'line-cap': 'round', 'line-join': 'round' };
-    if (lines.length) {
-      src('plan-line', lines);
-      map.addLayer({ id: 'plan-line-c', type: 'line', source: 'plan-line', layout, paint: { 'line-color': '#2b2140', 'line-width': 7 } });
-      map.addLayer({ id: 'plan-line', type: 'line', source: 'plan-line', layout, paint: { 'line-color': ['get', 'c'], 'line-width': 3.5 } });
-    }
-    if (air.length) {
-      src('plan-air', air);
-      map.addLayer({ id: 'plan-air', type: 'line', source: 'plan-air', layout, paint: { 'line-color': '#2b2140', 'line-width': 3.5, 'line-dasharray': [1.5, 2] } });
-    }
+    for (const q of view.marks) q.m.classList.toggle('dim', !!f && !q.ds.has(f));
+    const own = view.pts.filter((q) => !f || q.d === f);
+    if (f && own.length) for (const g of view.legs) if (g.d === f && g.k === 'road') own.push({ c: [g.a.lng, g.a.lat] }); // where the day sets off from
+    const pts = (own.length ? own : view.pts).map((q) => q.c);
     if (pts.length) fit(pts);
   }
   function fit(pts) {
-    const wide = innerWidth >= 700, h = innerHeight;
-    const pad = wide ? { top: 90, bottom: 60, left: 60, right: 500 } : { top: 120, bottom: Math.round(h * 0.56) + 24, left: 44, right: 44 };
+    const wide = innerWidth >= 700, h = innerHeight, low = panel.classList.contains('low');
+    const pad = wide ? { top: 90, bottom: 60, left: 60, right: 500 } : { top: 120, bottom: low ? Math.min(300, Math.round(h * 0.4)) : Math.round(h * 0.56) + 24, left: 44, right: 44 };
     const b = pts.reduce((acc, c) => acc.extend(c), new maplibregl.LngLatBounds(pts[0], pts[0]));
-    map.fitBounds(b, { padding: pad, maxZoom: 14, duration: 900 });
+    if (map.getCanvas().clientWidth !== innerWidth) map.resize(); // turned the phone before the map noticed
+    const go = (padding) => map.fitBounds(b, { padding, maxZoom: 14, duration: 900 });
+    try { go(pad); } catch { try { go(20); } catch { /* MapLibre throws when the padding leaves no room */ } }
   }
-
   /* ---------------- dialogs ---------------- */
   let onSubmit = null;
   function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; }
@@ -791,12 +947,24 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
 
   /* ---------------- events ---------------- */
-  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge'];
+  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge', 'pview', 'focus', 'low'];
   const drop = (list, id) => { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); };
   const ACT = { // return true → save and redraw
     close, copy: copyTrip, merge: mergeDlg, share: shareDlg, edit: editTrip, mclose: closeModal,
-    grab: () => { panel.classList.toggle('tall'); },
-    tab: (d) => { P.tab = d.tab; render(true); },
+    grab: () => { if (panel.classList.contains('low')) return ACT.low(); panel.classList.toggle('tall'); },
+    low: () => { panel.classList.toggle('low'); panel.classList.remove('tall'); box.scrollTop = 0; focusMap(); }, // the map (almost) full screen
+    pview: (d) => { P.pview = d.k; P.focus = 0; render(true); focusMap(); },
+    focus: (d) => {
+      P.focus = +d.d === P.focus ? 0 : +d.d;
+      render();
+      focusMap();
+      el('.pl-days .on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+      if (panel.classList.contains('low')) return;
+      const s = P.focus && el(`.pl-sum[data-day="${P.focus}"]`);
+      box.scrollTo({ top: s ? s.offsetTop - el('.pl-days').offsetHeight - 6 : 0, behavior: 'smooth' });
+    },
+    goday: (d) => { P.tab = 'days'; P.day = +d.d; render(true); el('.pl-days .on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); },
+    tab: (d) => { P.tab = d.tab; P.focus = 0; panel.classList.remove('low'); render(true); },
     day: (d) => { P.day = +d.d; render(true); el('.pl-days .on')?.scrollIntoView({ inline: 'center', block: 'nearest' }); },
     bcat: (d) => { P.bcat = d.k; render(); },
     by: (d) => { P.by = d.k; render(); },

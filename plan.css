@@ -108,6 +108,27 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .pl-empty div { font-size: 46px; }
 .pl-mark { min-width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; border: 3px solid var(--ink); background: var(--c); box-shadow: 2px 2px 0 var(--ink); color: #fff; font: 700 14px 'Mali', sans-serif; text-shadow: 1px 1px 0 var(--ink), -1px 0 0 var(--ink), 0 -1px 0 var(--ink); cursor: pointer; }
 
+/* the summary, and the map in (almost) full screen */
+.pl-panel.on-map.low { top: calc(100% - var(--nav) - 178px); }
+.pl-full { display: none; }
+.pl-panel.on-map .pl-full { display: block; position: absolute; right: 12px; top: -50px; font-size: 13px; font-weight: 700; padding: 6px 12px; }
+.pl-full::after { content: "⛶ ดูแผนที่เต็มจอ"; }
+.low .pl-full::after { content: "▲ กลับไปดูแผน"; }
+.pl-panel.on-map.tall .pl-full { display: none; }
+.pl-body { position: relative; }
+.pl-sum { background: var(--paper); border: 2.5px solid var(--ink); border-left: 10px solid var(--c); border-radius: 16px; box-shadow: var(--pop-s); padding: 8px 11px 9px; margin-bottom: 11px; }
+.pl-sumh { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 8px; text-align: left; font-size: 15px; padding: 0 0 6px; }
+.pl-sumh small { color: var(--muted); }
+.pl-sum .muted { margin: 0; }
+.pl-stop { width: 100%; display: flex; align-items: center; gap: 9px; text-align: left; font-size: 14px; line-height: 1.35; padding: 3px 0; }
+.pl-stop > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.pl-stop .pl-num { width: 26px; height: 26px; font-size: 12px; border-width: 2px; }
+.pl-lg { display: block; margin-left: 12px; padding: 1px 0 1px 18px; border-left: 3px dashed var(--c); font-size: 12px; color: var(--muted); }
+.pl-zz { border-top: 2px dashed #e8dfcc; margin-top: 5px; padding-top: 6px; }
+.pl-mark.wide { border-radius: 16px; padding: 0 7px; }
+.pl-mark { transition: opacity .2s; }
+.pl-mark.dim { opacity: .25 !important; }
+
 /* money */
 .pl-money { position: relative; background: var(--sun); padding: 14px; }
 .pl-total { font-size: 34px; font-weight: 700; line-height: 1.25; }
@@ -168,10 +189,10 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .trip .pl-open { width: 100%; margin-bottom: 8px; background: var(--sun); color: var(--ink); }
 
 @media (min-width: 700px) {
-  .pl-panel, .pl-panel.on-map, .pl-panel.on-map.tall { left: auto; right: 16px; top: 16px; bottom: 16px; width: 460px; border: var(--line); border-radius: 26px; box-shadow: var(--pop); overflow: hidden; }
+  .pl-panel, .pl-panel.on-map, .pl-panel.on-map.tall, .pl-panel.on-map.low { left: auto; right: 16px; top: 16px; bottom: 16px; width: 460px; border: var(--line); border-radius: 26px; box-shadow: var(--pop); overflow: hidden; }
   .pl-top { left: auto; right: 28px; top: 28px; width: 436px; }
   .pl-nav { left: auto; right: 19px; bottom: 19px; width: 454px; border-radius: 0 0 22px 22px; }
   .pl-panel .pl-body, .pl-panel.on-map .pl-body { padding-top: 84px; }
-  .pl-panel.on-map .pl-grab { display: none; }
+  .pl-panel.on-map .pl-grab, .pl-panel.on-map .pl-full { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .pl-buddy, .pl-dlg { animation: none; } }

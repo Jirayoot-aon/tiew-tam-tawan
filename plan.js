@@ -279,6 +279,14 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (!x.sub || !P.N || tongue(P.plan).lang === 'lo') return x.sub || '';
     return x.sub.split(' · ').map((s) => [...new Set(s.split(', ').map((q) => (q === x.city ? cityOf(x) : q)).filter(PlaceNames.readableOnly))].join(', ')).filter(Boolean).join(' · ') || cityOf(x);
   }
+  /* ---- what kind of place: the icon, and its word at the start of the line below the name ---- */
+  const hasKind = (x) => (x.sub || '').includes(' · ') || (!!x.sub && !/[,\d]/.test(x.sub) && x.sub !== x.city && !/^แถว/.test(x.sub) && (/^[\u0e00-\u0e7f/ ]+$/.test(x.sub) || TYPES.some(([, l]) => l === x.sub)));
+  function setType(x, icon) {
+    const rest = !hasKind(x) ? x.sub || '' : x.sub.includes(' · ') ? x.sub.split(' · ').slice(1).join(' · ') : '';
+    x.icon = icon;
+    x.sub = [typeName(icon), rest].filter(Boolean).join(' · ');
+  }
+  const lineOfPlace = (x) => [hasKind(x) ? '' : typeName(x.icon), subOf(x)].filter(Boolean).join(' · ');
   function langRow() {
     const { langs, lang } = tongue(P.plan);
     return P.plan.places.length ? `<div class="pl-lang" role="group" aria-label="ภาษาของชื่อสถานที่"><span>${P.naming ? '⏳ กำลังแปล' : 'ชื่อสถานที่'}</span>${langs.map(([l, t]) => btn('lang', esc(t), l === lang ? 'on' : '', `data-l="${l}" aria-pressed="${l === lang}"`)).join('')}</div>` : '';
@@ -434,7 +442,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   const badge = (txt, c) => `<span class="pl-num" style="--c:${c}">${txt}</span>`;
   function placeRow(x, num) {
     return `<button class="pl-place" data-p="place" data-id="${esc(x.id)}">${num}<span class="pl-pt"><b>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(nameOf(x))}${x.pinId ? ' ✅' : ''}</b>
-      <small>${esc(x.icon || '📍')} ${esc(subOf(x) || (hasPos(x) ? '' : 'ยังไม่มีตำแหน่ง'))}</small>${x.note ? `<em>📝 ${esc(x.note)}</em>` : ''}</span></button>`;
+      <small>${esc(x.icon || '📍')} ${esc(lineOfPlace(x) || (hasPos(x) ? '' : 'ยังไม่มีตำแหน่ง'))}</small>${untyped(x.icon) && !P.ro ? '<span class="pl-notype">🏷️ แตะเลือกว่าที่นี่คืออะไร</span>' : ''}${x.note ? `<em>📝 ${esc(x.note)}</em>` : ''}</span></button>`;
   }
   function camBtn(x) { // no photo yet: straight to the camera or the photo library; otherwise the first photo, which opens the place
     if (P.ro) return '';
@@ -966,19 +974,28 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       if (old) Object.assign(old, nc); else p.costs.push(nc);
     });
   }
+  async function retype(pinId, icon) { // the pin of this place goes along
+    const pin = await dbGet('pins', pinId);
+    if (!pin) return;
+    pin.icon = icon;
+    await dbPut('pins', pin);
+    addPinMarker(pin);
+  }
   function editPlace(id) {
     const x = P.plan.places.find((q) => q.id === id);
     if (!x) return;
     const links = hasPos(x) ? `<a class="chip" target="_blank" rel="noopener" href="${gmapsReview(x.name, x.city)}">⭐ รีวิวใน Google Maps</a><a class="chip" target="_blank" rel="noopener" href="${gmapsDir(x.lat, x.lng, 'transit')}">🧭 ไปยังไง</a>`
       : `<a class="chip" target="_blank" rel="noopener" href="${gmapsReview(x.name, x.city)}">🔎 หาใน Google Maps</a>`;
-    if (P.ro) return modal(`${esc(x.icon || '📍')} ${esc(nameOf(x))}`, `<p class="muted">${esc(subOf(x))}</p>${x.note ? `<p>📝 ${esc(x.note)}</p>` : ''}<div class="row">${links}</div>`);
+    if (P.ro) return modal(`${esc(x.icon || '📍')} ${esc(nameOf(x))}`, `<p class="muted">${esc(lineOfPlace(x))}</p>${x.note ? `<p>📝 ${esc(x.note)}</p>` : ''}<div class="row">${links}</div>`);
     modal(`${esc(x.icon || '📍')} แก้ไขที่นี่`, `<div class="photos pl-shots" data-id="${esc(x.id)}"></div>${F('ชื่อ', inp('name', x.name, 'maxlength="120"'))}${nameOf(x) === x.name ? '' : `<p class="note">ในแผนแสดงเป็น “${esc(nameOf(x))}”</p>`}
+      <div class="pl-f"><span>ที่นี่คืออะไร</span>${typePicker(x.icon)}</div>
       <div class="pl-2">${F('ไปวันไหน', daySel(x.day, '⭐ เก็บไว้ก่อน'))}${F('กี่โมง', inp('time', x.time, 'type="time"'))}</div>
       ${F('โน้ต', inp('note', x.note, 'maxlength="300" placeholder="เช่น จองคิวก่อน, ปิดวันจันทร์"'))}
       <div class="row">${links}</div>
       <div class="row">${x.pinId ? btn('pin', '✅ ไปมาแล้ว เปิดหมุด', 'chip', `type="button" data-id="${esc(x.pinId)}"`) : btn('arrive', '📍 ถึงแล้ว ปักหมุดจริง', 'chip', `type="button" data-id="${esc(x.id)}"`)}${btn('placeDel', '🗑️ ลบ', 'chip', `type="button" data-id="${esc(x.id)}"`)}</div>`, async (f) => {
       const day = +f.day, moved = day !== (x.day || 0);
       Object.assign(x, { name: f.name.trim() || x.name, day, time: f.time, note: f.note.trim() });
+      if (f.ptype && f.ptype !== (TYPE_LIKE[x.icon] || x.icon)) { setType(x, f.ptype); if (x.pinId) retype(x.pinId, f.ptype); }
       if (moved) { P.plan.places.splice(P.plan.places.indexOf(x), 1); P.plan.places.push(x); }
       sortByTime(day);
     });
@@ -1016,7 +1033,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (x.pinId) return { pin: await dbGet('pins', x.pinId), fresh: false };
     // the same hotel two nights in a row, or a spot pinned by hand a moment ago: one pin is enough
     const key = shotKey(x), old = (await dbAll('pins')).find((p) => p.tripId === tripId && alike(x, p));
-    const pin = old || await createPin(x.lat, x.lng, x.name, { id: key, tripId, created, known: { cc: x.cc || '', area: x.city || '' } });
+    const pin = old || await createPin(x.lat, x.lng, x.name, { id: key, tripId, created, known: { cc: x.cc || '', area: x.city || '', ...(untyped(x.icon) ? {} : { icon: x.icon }) } });
     if (old) await linkPin(tripId, placeId, old);
     const born = await bornOf(), ms = created || Date.now();
     await patchPlace(tripId, placeId, (q, p) => {
@@ -1213,6 +1230,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     } else {
       near = p.places.filter((q) => hasPos(q) && !q.pinId).map((q) => ({ id: q.id, m: distM(pin.lat, pin.lng, q.lat, q.lng), on: q.day === day })).filter((q) => q.m <= (q.on ? 200 : 80)).sort((a, b) => a.m - b.m).slice(0, 2).map((q) => q.id);
       x = { id: uid(), name: pin.name, lat: pin.lat, lng: pin.lng, cc: pin.cc || '', city: pin.area || '', sub: [pin.road, pin.area].filter(Boolean).join(', '), icon: '📍', day: 0, time: '', note: '', pinId: pin.id, byPin: true };
+      if (!untyped(pin.icon)) setType(x, pin.icon);
       putAt(p, x, day, turnAt(p, day, ms, born));
       await dbPut('trips', t);
     }
@@ -1232,6 +1250,12 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   async function pinRenamed(pin) {
     const x = pin.tripId && inPlan(await tripOf(pin.tripId), pin.id);
     if (x?.byPin) await patchPlace(pin.tripId, x.id, (q) => { q.name = pin.name; });
+  }
+  async function pinTyped(pin) {
+    const x = pin.tripId && inPlan(await tripOf(pin.tripId), pin.id);
+    if (!x) return;
+    await patchPlace(pin.tripId, x.id, (q) => setType(q, pin.icon));
+    await refresh(pin.tripId);
   }
   const turnNo = (p, x) => placesOf(p, x.day).filter(hasPos).indexOf(x) + 1;
   async function pinRow(pin) { // on the pin itself: where it stands in the plan
@@ -1390,6 +1414,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const nameless = h.name === SPOT;
     $('#plLook').innerHTML = `<div class="pl-lmap"><div></div>${move ? '<i class="pl-aim">📍</i>' : ''}</div>${move ? '<p class="muted">เลื่อนแผนที่ให้ปลายหมุดชี้ตรงที่ที่ใช่</p>' : ''}<div class="pl-linfo"></div>
       ${nameless ? F('ที่นี่ชื่ออะไร', inp('spot', '', 'maxlength="80" placeholder="พิมพ์ชื่อที่นี่" autocomplete="off"')) : ''}
+      ${untyped(h.icon) ? `<div class="pl-f"><span>ที่นี่คืออะไร (ไม่เลือกก็ได้)</span>${typePicker('')}</div>` : ''}
       <button type="button" class="primary pl-wide" data-p="yes">${addDay ? `✅ ใช่ เพิ่มในวันที่ ${addDay}` : '✅ ใช่ เก็บไว้เลย'}</button>
       <div class="row"><a class="chip" data-g target="_blank" rel="noopener">🔎 เช็กใน Google Maps</a><button type="button" class="chip" data-p="back">‹ กลับไปดูอันอื่น</button></div>`;
     drawLook();
@@ -1425,7 +1450,9 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   function addLooked() {
     const { h } = closeUp;
     if (h.name === SPOT) { const i = el('.pl-dlg [name=spot]'), s = i.value.trim().slice(0, 80); if (!s) { i.focus(); toast('พิมพ์ชื่อที่นี่ก่อนนะ', 2500); return false; } h.name = s; }
-    P.plan.places.push(toPlace(h, addDay));
+    const x = toPlace(h, addDay), t = el('.pl-dlg [name=ptype]:checked')?.value;
+    if (t) setType(x, t);
+    P.plan.places.push(x);
     closeModal();
     toast(addDay ? `เพิ่มในวันที่ ${addDay} แล้ว ✓` : '⭐ เก็บไว้แล้ว');
     return true;
@@ -1434,7 +1461,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const o = hits.find((x) => x.opt), x = P.plan.places.find((q) => hasPos(q) && q.day === addDay) || P.plan.places.find(hasPos), c = o || x || map.getCenter();
     look({ name: SPOT, lat: c.lat, lng: c.lng, icon: '🎯', sub: '' }, true);
   };  async function ownHits(q) {
-    return (await ownPinHits(q)).map((p) => ({ name: p.name, lat: p.lat, lng: p.lng, cc: p.cc, city: p.area, icon: '📍', sub: `หมุดของเรา · ${[p.area, p.country].filter(Boolean).join(', ')}` }));
+    return (await ownPinHits(q)).map((p) => ({ name: p.name, lat: p.lat, lng: p.lng, cc: p.cc, city: p.area, icon: p.icon || '📍', sub: `หมุดของเรา · ${[p.area, p.country].filter(Boolean).join(', ')}` }));
   }
   function pasted(q) { // a Google Maps link or coordinates
     if (!/https?:\/\/|^-?\d{1,2}\.\d+\s*,/.test(q)) return null;
@@ -1750,5 +1777,5 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
 
   if (location.hash.startsWith('#trip=')) openLink(location.hash);
   addEventListener('hashchange', () => { if (location.hash.startsWith('#trip=')) openLink(location.hash); });
-  return { open, quickSave, pasteLink, openLink, joinPlan, pinRow, openTurn, pinRenamed, dropPin, addedBy };
+  return { open, quickSave, pasteLink, openLink, joinPlan, pinRow, openTurn, pinRenamed, pinTyped, dropPin, addedBy };
 })();

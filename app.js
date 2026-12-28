@@ -258,7 +258,7 @@ map.on('click', 'places', (e) => {
   const p = f.properties;
   const [lng, lat] = f.geometry.coordinates;
   const name = p['name:th'] || p['name:en'] || p.name_en || p.name;
-  placePopup({ name, local: p.name && p.name !== name ? p.name : '', kind: POI_TH[p.subclass] || POI_TH[p.class] || '', lat, lng });
+  placePopup({ name, local: p.name && p.name !== name ? p.name : '', icon: (PLACE_KIND[p.subclass] || PLACE_KIND[p.class])?.[0], kind: POI_TH[p.subclass] || POI_TH[p.class] || '', lat, lng });
 });
 map.on('click', async (e) => {
   if (!map.getLayer('shops') || map.getZoom() < SHOPS_ZOOM) return;
@@ -296,8 +296,8 @@ function placePopup(r) {
       ${r.web ? `<a class="chip" target="_blank" rel="noopener noreferrer" href="${esc(r.web)}">🌐 เว็บ/เพจ</a>` : ''}
     </div>`;
   const popup = new maplibregl.Popup({ offset: 14, maxWidth: '260px' }).setLngLat([lng, lat]).setDOMContent(el).addTo(map);
-  el.querySelector('[data-pop-pin]').addEventListener('click', () => { popup.remove(); createPin(lat, lng, name); });
-  el.querySelector('[data-pop-plan]').addEventListener('click', () => { popup.remove(); Plan.quickSave({ icon: '📍', sub: kind, ...r }); });
+  el.querySelector('[data-pop-pin]').addEventListener('click', () => { popup.remove(); createPin(lat, lng, name, { icon: r.icon }); });
+  el.querySelector('[data-pop-plan]').addEventListener('click', () => { popup.remove(); Plan.quickSave({ sub: kind, ...r, icon: r.icon || '📍' }); });
 }
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
 // Location button: follows you as you move (tap again to stop), and opens the "around me" panel.
@@ -327,7 +327,7 @@ async function addPinMarker(pin) {
   const el = document.createElement('div');
   el.className = 'pin';
   const first = (await photosOf(pin.id))[0];
-  el.innerHTML = first ? `<img src="${URL.createObjectURL(first.thumb)}" alt="">` : '<span>📍</span>';
+  el.innerHTML = first ? `<img src="${URL.createObjectURL(first.thumb)}" alt="">` : `<span>${esc(pin.icon || '📍')}</span>`;
   el.addEventListener('click', (e) => { e.stopPropagation(); stopSpin(); openPin(pin.id); });
   pinMarkers.set(pin.id, new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([pin.lng, pin.lat]).addTo(map));
 }
@@ -436,7 +436,7 @@ async function askTwin(old) { // → true: make a second one all the same
   });
 }
 async function createPin(lat, lng, knownName, opts = {}) {
-  const pin = { id: opts.id || uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: opts.tripId ?? activeTrip.get(), ...(opts.local ? { local: opts.local } : {}) };
+  const pin = { id: opts.id || uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: opts.tripId ?? activeTrip.get(), ...(opts.local ? { local: opts.local } : {}), ...(untyped(opts.icon) ? {} : { icon: opts.icon }) };
   if (opts.known) { // a place from the plan: save it at once, the phone may go back into the pocket or have no signal
     Object.assign(pin, opts.known, { name: knownName });
     await dbPut('pins', pin);
@@ -465,8 +465,18 @@ async function createPin(lat, lng, knownName, opts = {}) {
 
 /* "Where is this?" — free map data often has no shop name on the exact spot, so before pinning,
    let the user type a name, tap a quick label, or pick a named place within ~300 m. */
-const QUICK_NAMES = [['🍜', 'ร้านอาหาร'], ['☕', 'คาเฟ่'], ['🛏️', 'ที่พัก'], ['📸', 'จุดถ่ายรูป'], ['🌄', 'จุดชมวิว'],
-  ['🛍️', 'ร้านค้า'], ['🧺', 'ตลาด'], ['⛽', 'จุดแวะพัก'], ['🏠', 'บ้านเพื่อน']];
+/* What kind of place it is: chosen by the owner, on a pin and in a plan. The icon is what is stored; the first nine are always in view. */
+const TYPES = [['🏛️', 'สถานที่ท่องเที่ยว'], ['🍜', 'ร้านอาหาร'], ['☕', 'คาเฟ่'], ['🛏️', 'โรงแรม/ที่พัก'], ['🛕', 'วัด/ศาลเจ้า'], ['🛍️', 'ช้อปปิ้ง'], ['🌄', 'จุดชมวิว'], ['🚉', 'สถานีรถไฟ'], ['✈️', 'สนามบิน'],
+  ['🏯', 'ปราสาท'], ['🖼️', 'พิพิธภัณฑ์'], ['🌳', 'สวน/ธรรมชาติ'], ['⛰️', 'ภูเขา'], ['🏖️', 'ทะเล/ชายหาด'], ['♨️', 'ออนเซ็น'], ['🎡', 'สวนสนุก'], ['🐠', 'สวนสัตว์/อควาเรียม'], ['📸', 'จุดถ่ายรูป'],
+  ['🍰', 'ของหวาน/เบเกอรี่'], ['🍺', 'บาร์/ร้านนั่งชิล'], ['🧺', 'ตลาด'], ['🏪', 'ร้านสะดวกซื้อ'], ['🚌', 'รถบัส/ขนส่ง'], ['⛴️', 'ท่าเรือ'], ['🚗', 'เช่ารถ/ที่จอดรถ'], ['⛽', 'ปั๊ม/จุดพักรถ'], ['💰', 'แลกเงิน/ATM'], ['🏥', 'โรงพยาบาล/ร้านยา'], ['🏠', 'บ้านเพื่อน'], ['🔖', 'อื่นๆ']];
+const TYPE_LIKE = { '🍔': '🍜', '🥐': '🍰', '🍦': '🍰', '🛒': '🏪', '👕': '🛍️', '💊': '🏥', '🦒': '🐠', '🏝️': '🏖️' }; // finer icons from the map data
+const untyped = (icon) => !icon || ['📍', '🎯', '📝'].includes(icon);
+const typeName = (icon) => (untyped(icon) ? '' : TYPES.find(([i]) => i === (TYPE_LIKE[icon] || icon))?.[1] || '');
+function typePicker(icon) { // radio buttons called "ptype"
+  const at = untyped(icon) ? -1 : TYPES.findIndex(([i]) => i === (TYPE_LIKE[icon] || icon));
+  return `<div class="exp-cats ptypes ${at > 8 ? 'open' : ''}" role="radiogroup" aria-label="ที่นี่คืออะไร">${TYPES.map(([i, l], k) => `<label><input type="radio" name="ptype" value="${i}" ${k === at ? 'checked' : ''}><span>${i} ${l}</span></label>`).join('')}<button type="button" class="pt-more" data-ptmore>＋ ดูทั้งหมด</button></div>`;
+}
+document.addEventListener('click', (e) => { e.target.closest?.('[data-ptmore]')?.parentElement.classList.add('open'); });
 async function nearNames(lat, lng) {
   const [sh, ph] = await Promise.allSettled([Shops.near(lat, lng, 300),
     fetchJSON(`https://photon.komoot.io/reverse?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}&limit=25&radius=0.3&lang=en`, undefined, 8000)]);
@@ -533,7 +543,8 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     ${opts.note ? `<p class="card hint ask-note">${esc(opts.note)}</p>` : ''}
     <input id="askName" class="ask-name" value="${esc(opts.name || '')}" placeholder="พิมพ์เอง เช่น ส้มตำป้าแดง, จุดแวะริมทาง" enterkeyhint="done">
     <button class="ask-pastebig hidden" id="askPasteBig" data-ask="paste">📋 วางชื่อร้านที่คัดลอกมา<small>แตะตรงนี้เลย</small></button>
-    <div class="row ask-quick">${QUICK_NAMES.map(([ic, t]) => `<button class="chip" data-quick="${t}">${ic} ${t}</button>`).join('')}</div>
+    <h3>🏷️ ที่นี่คืออะไร <small>(ไม่เลือกก็ได้)</small></h3>
+    ${typePicker(opts.icon)}
     <button class="primary ask-go" data-ask="go">📍 ปักหมุด</button>
     <div class="ask-g">
       <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}">🗺️ ดูชื่อร้านใน Google Maps</a>
@@ -544,7 +555,7 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     <div id="askNear"><p class="muted"><span class="spin">🔎</span> กำลังหาชื่อสถานที่แถวนี้...</p></div>
     <p class="note">ไม่เจอชื่อร้าน? เป็นเรื่องปกติของแผนที่ฟรี พิมพ์ชื่อเองได้เลย แก้ชื่อทีหลังได้ตลอดในหน้าหมุด</p>`;
   showSheet();
-  sheet.classList.add('half');
+  sheet.classList.add('half', 'asking');
   // after showSheet (it resets the padding, which would cancel a running flight); keep the 📌 above the sheet
   map.flyTo({ center: [lng, lat], zoom: 17, speed: 1.6, offset: [0, -innerHeight * 0.25] });
   // remember this half-made pin: if the phone closes the app while we're in Google Maps, reopen it on return
@@ -565,16 +576,32 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     else if (left) { left = false; showBack(); }
   };
   if (opts.back) setTimeout(showBack, 400);
-  const done = (la, ln, name, local) => { body.onclick = null; searchMarker?.remove(); searchMarker = null; closeSheet(); createPin(la, ln, name || null, { local }); };
+  const picked = () => body.querySelector('[name=ptype]:checked')?.value || '';
+  let known = null; // what the map says is on this spot
+  const alikeType = (p, t) => (TYPE_LIKE[p.icon] || p.icon) === t;
+  const auto = () => { // the name when nothing was typed: a place of the chosen kind right here, else the kind and the street
+    const t = picked(), p = t && !untyped(t) && list.find((q) => q.d <= 40 && alikeType(q, t));
+    return p ? { p, name: p.show || p.name } : { name: t && !untyped(t) ? `${typeName(t)}${road ? ` แถว ${road}` : ''}` : '', shown: known?.name || '' };
+  };
+  const hintName = () => { const a = auto(), n = a.name || a.shown; if (n) nameEl.placeholder = `พิมพ์เอง หรือเว้นว่างจะใช้ “${n}”`; };
+  const go = () => {
+    const name = nameEl.value.trim(), a = auto();
+    if (name || !a.p) return done(lat, lng, name || a.name);
+    done(a.p.lat, a.p.lng, a.name, signName(a.p), a.p.icon);
+  };
+  const done = (la, ln, name, local, icon) => {
+    const t = picked();
+    icon = t || (untyped(icon) ? '' : icon) || ''; body.onclick = null; searchMarker?.remove(); searchMarker = null; closeSheet(); createPin(la, ln, name || null, { local, icon });
+  };
   body.onclick = (e) => {
-    const q = e.target.closest('[data-quick]'), a = e.target.closest('[data-ask]'), n = e.target.closest('[data-near]');
-    if (q) { nameEl.value = road ? `${q.dataset.quick} แถว${road}` : q.dataset.quick; nameEl.focus(); nameEl.setSelectionRange(0, q.dataset.quick.length); }
-    else if (n) { const p = list[+n.dataset.near]; done(p.lat, p.lng, p.show || p.name, signName(p)); }
-    else if (a?.dataset.ask === 'go') done(lat, lng, nameEl.value.trim());
+    const a = e.target.closest('[data-ask]'), n = e.target.closest('[data-near]');
+    if (n) { const p = list[+n.dataset.near]; done(p.lat, p.lng, p.show || p.name, signName(p), p.icon); }
+    else if (a?.dataset.ask === 'go') go();
     else if (a?.dataset.ask === 'paste') pasteShared();
     else if (a?.dataset.ask === 'cancel') { searchMarker?.remove(); searchMarker = null; body.onclick = null; closeSheet(); }
   };
-  nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(lat, lng, nameEl.value.trim()); });
+  nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  body.querySelector('.ptypes').addEventListener('change', () => { hintName(); if (list.length) drawNear(); });
   // pasting a whole Google Maps share into the box works too
   nameEl.addEventListener('paste', (e) => {
     const t = e.clipboardData?.getData('text') || '';
@@ -602,7 +629,7 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     }
     if (s.lat != null && distM(lat, lng, s.lat, s.lng) > 15) { // the link has the shop's real position: move the 📌 there
       body.onclick = null;
-      return askPlaceName(s.lat, s.lng, null, { name: s.name, note: `📌 ย้ายหมุดไปตามตำแหน่งในลิงก์ (ห่างจากเดิม ${Math.round(distM(lat, lng, s.lat, s.lng))} ม.)` });
+      return askPlaceName(s.lat, s.lng, null, { name: s.name, icon: picked(), note: `📌 ย้ายหมุดไปตามตำแหน่งในลิงก์ (ห่างจากเดิม ${Math.round(distM(lat, lng, s.lat, s.lng))} ม.)` });
     }
     if (s.name) { nameEl.value = s.name; $('#askPasteBig')?.classList.add('hidden'); toast('ใส่ชื่อจาก Google Maps แล้ว ✨ กด 📍 ปักหมุด ได้เลย'); }
     else toast('ไม่เจอชื่อในข้อความที่วาง ลองคัดลอกใหม่อีกครั้ง', 3500);
@@ -613,10 +640,14 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     const w = $('#askWhere');
     if (w) w.textContent = [r.road, r.area].filter(Boolean).join(', ') || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
     if (document.body.contains(nameEl)) nameEl.placeholder = `พิมพ์เอง หรือเว้นว่างจะใช้ “${r.name}”`;
+    known = r;
+    hintName();
     return r.cc;
   }).catch(() => { const w = $('#askWhere'); if (w) w.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`; });
   const box = $('#askNear'), drawNear = () => {
-    box.innerHTML = list.length ? list.map((p, i) => `<button class="res" data-near="${i}"><span class="res-ic">${p.icon}</span>
+    const t = picked(), order = list.map((p, i) => [p, i]);
+    if (t && !untyped(t)) order.sort((a, b) => alikeType(b[0], t) - alikeType(a[0], t)); // the chosen kind first
+    box.innerHTML = list.length ? order.map(([p, i]) => `<button class="res" data-near="${i}"><span class="res-ic">${p.icon}</span>
       <span><div class="res-nm">${esc(p.show || p.name)}</div>${signName(p) ? `<div class="pl-sign">${esc(signName(p))}</div>` : ''}<div class="res-sub">${p.d < 15 ? 'ตรงนี้เลย' : `ห่าง ${Math.round(p.d)} ม.`}${p.kind ? ` · ${esc(p.kind)}` : ''}</div></span></button>`).join('')
       : '<p class="muted">แถวนี้ไม่มีชื่อในแผนที่ฟรี — พิมพ์ชื่อเองด้านบนได้เลย</p>';
   };
@@ -1065,7 +1096,7 @@ function showSearchPlace(r) {
     searchMarker?.remove(); searchMarker = null;
     $('#q').value = '';
     if (r.noName && !pendingPhotos.length) return askPlaceName(r.lat, r.lng); // a bare spot: pick or type its name first
-    await createPin(r.lat, r.lng, r.zoomOut || r.noName ? null : r.name); // bare coordinates: let reverse geocoding name it
+    await createPin(r.lat, r.lng, r.zoomOut || r.noName ? null : r.name, r.zoomOut ? {} : { icon: r.icon }); // bare coordinates: let reverse geocoding name it
   });
 }
 
@@ -1119,7 +1150,7 @@ let current = null; // { pin, photos, urls }
 
 // geolocateSource: tells the location button this camera move is ours, so it keeps following the user
 const noPadding = () => map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }, { geolocateSource: true });
-function showSheet() { body.scrollTop = 0; sheet.classList.remove('hidden', 'mini', 'half'); noPadding(); $('#fabs').classList.add('hidden'); $('#hello').classList.add('hidden'); }
+function showSheet() { body.scrollTop = 0; sheet.classList.remove('hidden', 'mini', 'half', 'asking'); noPadding(); $('#fabs').classList.add('hidden'); $('#hello').classList.add('hidden'); }
 function closeSheet() {
   askBack = null;
   localStorage.removeItem(ASK_KEY);
@@ -1155,6 +1186,7 @@ async function openPin(id) {
       </div>
       <button class="icon" data-act="close" aria-label="ปิด">✕</button>
     </div>
+    <details class="ptd"><summary>${untyped(pin.icon) ? '🏷️ เลือกว่าที่นี่คืออะไร' : `${esc(pin.icon)} ${esc(typeName(pin.icon) || 'อื่นๆ')} <u>เปลี่ยน</u>`}</summary>${typePicker(pin.icon)}</details>
     <div id="pinPlan"></div>
 
     <h3>📷 รูปของเรา <small id="photoCount"></small></h3>
@@ -1215,6 +1247,16 @@ async function openPin(id) {
     pin.name = e.target.value.trim() || 'สถานที่ไม่มีชื่อ';
     await dbPut('pins', pin);
     Plan.pinRenamed(pin);
+  });
+  body.querySelector('.ptd').addEventListener('change', async (e) => {
+    pin.icon = e.target.value;
+    await dbPut('pins', pin);
+    const d = e.currentTarget || body.querySelector('.ptd'), s = body.querySelector('.ptd summary');
+    if (s) s.innerHTML = `${esc(pin.icon)} ${esc(typeName(pin.icon))} <u>เปลี่ยน</u>`;
+    if (d) d.open = false;
+    addPinMarker(pin);
+    Plan.pinTyped(pin);
+    toast('บันทึกแล้ว ✓', 1200);
   });
   $('#pinNote').addEventListener('change', async (e) => {
     pin.note = e.target.value;

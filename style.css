@@ -126,6 +126,7 @@ button { font-size: inherit; cursor: pointer; border: 0; background: none; color
 }
 @keyframes up { from { transform: translateY(40%); } }
 .sheet.half { max-height: 46vh; }
+.sheet.half.asking:not(.mini) { max-height: 64vh; } /* name, kind and the button in one view; the pin stays above it */
 /* search bar + old-photo button */
 .topbar { right: 64px; }
 .search { align-self: stretch; display: flex; gap: 6px; pointer-events: auto; max-width: 460px; }
@@ -410,3 +411,13 @@ a.chip { text-decoration: none; color: inherit; display: inline-block; }
 .maplibregl-ctrl-geolocate { background: var(--sky) !important; }
 .maplibregl-ctrl-geolocate.maplibregl-ctrl-geolocate-active { background: var(--sun) !important; }
 .maplibregl-ctrl-group { border: var(--line) !important; border-radius: 14px !important; box-shadow: var(--pop-s) !important; overflow: hidden; }
+/* what kind of place */
+.ptypes { margin: 6px 0 12px; }
+.ptypes:not(.open) label:nth-of-type(n + 10) { display: none; }
+.ptypes.open .pt-more { display: none; }
+.pt-more { padding: 5px 10px; font-size: 13px; font-weight: 700; color: #5b4b8a; background: none; border: 2px dashed var(--ink); border-radius: 999px; }
+.ptypes input:checked + span { outline: 2px solid var(--ink); }
+.ptd { margin: 8px 0; }
+.ptd summary { display: inline-block; padding: 6px 12px; font-size: 14px; font-weight: 700; background: #fff; border: 2.5px solid var(--ink); border-radius: 999px; cursor: pointer; list-style: none; }
+.ptd summary::-webkit-details-marker { display: none; }
+.ptd[open] summary { margin-bottom: 8px; background: var(--sun); }

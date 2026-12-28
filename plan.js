@@ -1413,7 +1413,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     $('#plQ').blur();
     const nameless = h.name === SPOT;
     $('#plLook').innerHTML = `<div class="pl-lmap"><div></div>${move ? '<i class="pl-aim">📍</i>' : ''}</div>${move ? '<p class="muted">เลื่อนแผนที่ให้ปลายหมุดชี้ตรงที่ที่ใช่</p>' : ''}<div class="pl-linfo"></div>
-      ${nameless ? F('ที่นี่ชื่ออะไร', inp('spot', '', 'maxlength="80" placeholder="พิมพ์ชื่อที่นี่" autocomplete="off"')) : ''}
+      ${nameless ? `${F('ที่นี่ชื่ออะไร', inp('spot', h.typed || '', 'maxlength="80" placeholder="ใส่ตามที่เห็นใน Google Maps" autocomplete="off"'))}<div id="plNames"></div>` : ''}
       ${untyped(h.icon) ? `<div class="pl-f"><span>ที่นี่คืออะไร (ไม่เลือกก็ได้)</span>${typePicker('')}</div>` : ''}
       <button type="button" class="primary pl-wide" data-p="yes">${addDay ? `✅ ใช่ เพิ่มในวันที่ ${addDay}` : '✅ ใช่ เก็บไว้เลย'}</button>
       <div class="row"><a class="chip" data-g target="_blank" rel="noopener">🔎 เช็กใน Google Maps</a><button type="button" class="chip" data-p="back">‹ กลับไปดูอันอื่น</button></div>`;
@@ -1466,7 +1466,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   function pasted(q) { // a Google Maps link or coordinates
     if (!/https?:\/\/|^-?\d{1,2}\.\d+\s*,/.test(q)) return null;
     const s = parseShared(q);
-    if (s.lat != null) return { q: s.name || 'จุดบนแผนที่', list: [{ name: s.name || 'จุดบนแผนที่', lat: s.lat, lng: s.lng, icon: '🎯', sub: `ตำแหน่งจากลิงก์ · ${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}` }] };
+    if (s.lat != null) return { q: s.name || SPOT, list: [{ name: s.name || SPOT, lat: s.lat, lng: s.lng, icon: '🎯', sub: `ตำแหน่งจากลิงก์ · ${s.lat.toFixed(4)}, ${s.lng.toFixed(4)}` }] };
     if (!s.name) toast('ลิงก์สั้นเปิดดูตำแหน่งไม่ได้ พิมพ์ชื่อ หรือคัดลอกรหัสแบบ XF5R+8C ในหน้าร้านแทนนะ', 3500);
     return { q: s.name, list: null };
   }
@@ -1489,19 +1489,52 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       $('#plHits').insertAdjacentHTML('beforeend', AIM);
       return;
     }
-    await atSpot(s, seq);
+    const other = raw.split('\n').map((l) => l.trim()).filter((l) => l && !plusIn(l) && !/^https?:/.test(l)); // copied together with the name of the place
+    atSpot({ ...s, typed: (other[0] || '').slice(0, 80) });
   }
-  async function atSpot(s, seq) { // the spot itself, and the named places around it
-    const at = { name: SPOT, lat: s.lat, lng: s.lng, icon: '🎯', sub: s.sub || '', keep: true };
-    showHits(SPOT, [at], 'loading');
+  function atSpot(s, listed) { // the position is right, but only the owner knows what they were looking at in Google Maps: ask its name
+    const at = { name: SPOT, lat: s.lat, lng: s.lng, icon: '🎯', sub: s.sub || '', keep: true, typed: s.typed || '' };
+    if (!listed) showHits(SPOT, [at]);
+    look(at);
+    helpNames(at);
+  }
+  async function helpNames(at) { // names the free map has close by, to fill in with one tap; often a shed or a shop next to the real thing, so never chosen for the owner
+    const gone = () => closeUp?.h !== at || !$('#plNames');
     let l = [];
-    try { l = await nearNames(s.lat, s.lng); } catch { /* the spot alone is fine */ }
-    if (seq !== searchSeq2) return;
-    const head = l.length ? '<p class="muted">ที่ใกล้จุดที่วาง ถ้าไม่มีที่ที่ใช่ แตะ 🎯 ด้านล่างแล้วตั้งชื่อเอง</p>' : '';
-    showHits(SPOT, [...l.slice(0, 6).map((p) => ({ ...p, sub: [`ห่างจากจุดที่วาง ${Math.round(p.d)} ม.`, p.kind].filter(Boolean).join(' · '), planSub: [p.kind, p.city].filter(Boolean).join(' · '), aside: Math.round(p.d) })), at], '', head);
-    readNames(SPOT, seq, head);
-  }  async function find(deep) {
-    const seq = ++searchSeq2, raw = $('#plQ')?.value.trim() || '';
+    try { l = (await nearNames(at.lat, at.lng)).filter((p) => p.d <= 120); } catch { return; }
+    if (gone() || !l.length) return;
+    const seen = new Set();
+    l = l.sort((a, b) => untyped(a.icon) - untyped(b.icon) || a.d - b.d).filter((p) => !seen.has(p.name) && seen.add(p.name)).slice(0, 6);
+    const draw = () => {
+      $('#plNames').innerHTML = `<details class="pl-names"><summary>💡 ชื่อที่แผนที่มีแถวนี้ (อาจไม่ใช่ที่ที่เราหา)</summary><div class="row">${l.map((p, i) => `<button type="button" class="chip" data-nm="${i}">${esc(p.icon)} ${esc(titleOf(p))} <small>${Math.round(p.d)} ม.</small></button>`).join('')}</div></details>`;
+      $('#plNames').onclick = (e) => {
+        const p = l[e.target.closest('[data-nm]')?.dataset.nm];
+        if (!p) return;
+        el('.pl-dlg [name=spot]').value = titleOf(p);
+        const t = untyped(p.icon) ? '' : TYPE_LIKE[p.icon] || p.icon, r = [...modalEl.querySelectorAll('#plLook [name=ptype]')].find((x) => x.value === t);
+        if (r) { r.checked = true; if (!r.parentElement.offsetParent) r.closest('.ptypes').classList.add('open'); }
+      };
+    };
+    draw();
+    const odd = l.filter((p) => !reads(titleOf(p)));
+    if (!odd.length) return;
+    const N = await PlaceNames.get(odd.map((p) => ({ kind: 'place', name: p.name, lat: p.lat, lng: p.lng, cc: p.cc || mainCC(P.plan) })), readLang(), undefined, gone).catch(() => null);
+    if (gone() || !N) return;
+    for (const p of odd) { const s = N.of('place', p.name); if (reads(s)) p.show = s; }
+    const open = $('#plNames details').open;
+    draw();
+    $('#plNames details').open = open;
+  }  let clip = ''; // the text as it was copied: a search box has no lines, but the lines tell the name from the code
+  const flat = (s) => s.replace(/\s+/g, ' ').trim();
+  function putClip(t) { clip = t.slice(0, 2000); $('#plQ').value = flat(clip); find(true); }
+  modalEl.addEventListener('paste', (e) => {
+    const t = e.target.id === 'plQ' ? e.clipboardData?.getData('text') || '' : '';
+    if (!/\n/.test(t.trim())) return;
+    e.preventDefault();
+    putClip(t);
+  });
+  async function find(deep) {
+    const seq = ++searchSeq2, typed = $('#plQ')?.value.trim() || '', raw = clip && flat(clip) === flat(typed) ? clip.trim() : typed;
     clearTimeout(typing);
     if (raw.length < 2) return showHits('', []);
     if (plusIn(raw)) return void (typing = setTimeout(() => fromPlus(raw, seq), deep ? 0 : 700));
@@ -1673,7 +1706,8 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     pick: (d) => {
       const h = hits[+d.i];
       if (!h?.name) return false;
-      if (h.opt) { atSpot({ ...h, sub: h.show }, ++searchSeq2); return false; }
+      if (h.opt) { atSpot({ ...h, sub: h.show }, true); return false; }
+      if (h.name === SPOT) { atSpot(h, true); return false; }
       if (!h.nameOnly) { look(h); return false; }
       P.plan.places.push(toPlace(h, addDay)); closeModal(); toast(addDay ? `เพิ่มในวันที่ ${addDay} แล้ว ✓` : '⭐ เก็บไว้แล้ว');
       return true;
@@ -1687,8 +1721,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       const i = $('#plQ');
       if (!i) return;
       if (!t) { i.focus(); return void toast(`ยังไม่มีอะไรให้วาง<br><small>${COPY_HOW}</small>`, 6000); }
-      i.value = t.slice(0, 2000);
-      find(true);
+      putClip(t);
     },
     place: (d) => editPlace(d.id),
     placeDel: async (d) => {

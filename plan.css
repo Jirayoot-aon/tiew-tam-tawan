@@ -315,3 +315,7 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 }
 @media (prefers-reduced-motion: reduce) { .pl-buddy, .pl-dlg { animation: none; } }
 .pl-notype { display: block; margin-top: 2px; font-size: 12px; font-weight: 700; color: #5b4b8a; }
+.pl-names { margin: 0 0 10px; }
+.pl-names summary { font-size: 13px; font-weight: 700; color: #5b4b8a; cursor: pointer; }
+.pl-names .row { margin: 8px 0 0; }
+.pl-names small { font-weight: 400; opacity: .7; }

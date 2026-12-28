@@ -408,6 +408,33 @@ async function readableLater({ id, name, lat, lng, cc }) { // picked before its 
   Object.assign(current.pin, { name: s, local: name });
   if (!body.contains(document.activeElement)) openPin(id);
 }
+async function samePin(pin, named) { // a pin that is already there for this very place; the shop next door is another place
+  const bare = (s) => (s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ''), mine = [pin.name, pin.local].map(bare).filter(Boolean);
+  return (await dbAll('pins')).map((p) => ({ p, d: distM(pin.lat, pin.lng, p.lat, p.lng) }))
+    .filter(({ p, d }) => (d <= 150 && [p.name, p.local].map(bare).some((s) => s && mine.includes(s))) || (!named && d <= 25)).sort((a, b) => a.d - b.d)[0]?.p;
+}
+async function askTwin(old) { // → true: make a second one all the same
+  const t = old.tripId && await dbGet('trips', old.tripId), n = (await photosOf(old.id)).length, on = new Date(old.created);
+  const day = on.toDateString() === new Date().toDateString() ? `วันนี้ ${on.toTimeString().slice(0, 5)} น.` : fmtDate(old.created);
+  closeSheet();
+  toast('', 1);
+  body.innerHTML = `<div class="head"><div class="ttl"><div class="big">📍 เคยปักที่นี่แล้วนะ</div><div class="sub">ใช้หมุดเดิม หรือปักเพิ่มอีกอันก็ได้</div></div><button class="icon" data-twin="no" aria-label="ยกเลิก">✕</button></div>
+    <div class="card" style="margin:12px 0"><b>${esc(old.name)}</b>${old.local ? `<div class="pl-sign">🪧 ${esc(old.local)}</div>` : ''}<div class="muted">ปักไว้ ${day}${t ? ` · 📖 ${esc(t.name)}` : ''}${n ? ` · 📷 ${n} รูป` : ''}</div></div>
+    <button class="primary ask-go" data-twin="old">📍 เปิดหมุดเดิม</button>
+    <button class="ghost ask-go" data-twin="new" style="margin-top:8px">＋ ปักเพิ่มอีกหมุด</button>`;
+  showSheet();
+  map.flyTo({ center: [old.lng, old.lat], zoom: 16, speed: 1.6, offset: [0, -innerHeight * 0.25] });
+  return new Promise((r) => {
+    body.onclick = (e) => {
+      const a = e.target.closest('[data-twin]')?.dataset.twin;
+      if (!a) return;
+      body.onclick = null;
+      closeSheet();
+      if (a === 'old') openPin(old.id);
+      r(a === 'new');
+    };
+  });
+}
 async function createPin(lat, lng, knownName, opts = {}) {
   const pin = { id: opts.id || uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: opts.tripId ?? activeTrip.get(), ...(opts.local ? { local: opts.local } : {}) };
   if (opts.known) { // a place from the plan: save it at once, the phone may go back into the pocket or have no signal
@@ -421,6 +448,7 @@ async function createPin(lat, lng, knownName, opts = {}) {
   toast('<span class="spin">🌏</span> กำลังดูว่าที่นี่คือที่ไหน...', 0);
   try { Object.assign(pin, await reverseGeocode(lat, lng)); } catch { /* offline: keep defaults */ }
   if (knownName) pin.name = knownName; // pinned from a map icon / search: keep the place's own name
+  if (!opts.quiet) { const old = await samePin(pin, !!knownName); if (old) { if (!(await askTwin(old))) return null; if (knownName && old.local && pin.name === old.local) Object.assign(pin, { name: old.name, local: old.local }); } } // the same place goes by the same name
   await dbPut('pins', pin);
   const photos = opts.photos || (pendingPhotos.length ? pendingPhotos : null);
   if (!opts.photos && photos) setPending([]);

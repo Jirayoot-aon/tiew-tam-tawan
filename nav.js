@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 35;
+const APP_VER = 36;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -263,7 +263,7 @@ const Nav = (() => {
   const n = document.createElement('div');
   n.id = 'news';
   n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
-    <ul><li>📍 กดปักหมุดที่ฉันอยู่ ชื่อที่ใกล้ๆ อ่านออกแล้ว มีชื่อบนป้ายกำกับ</li><li>🔎 ค้นที่เที่ยวในแผน อ่านชื่อออก รู้ว่าอยู่ตรงไหน และดูบนแผนที่ก่อนกดเพิ่มได้</li><li>📋 วางรหัสจาก Google Maps แม่นขึ้น ไม่แน่ใจแอปจะถามก่อน</li><li>🈯 เลือกภาษาชื่อสถานที่ได้แล้ว ทั้งในแผน คลิป และรูป (ไทย อังกฤษ หรือภาษาของประเทศนั้น)</li><li>🖼️ เซฟแผนทั้งทริปเป็นรูปโปสเตอร์ได้ อยู่ใน 🚗 เส้นทาง</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
+    <ul><li>📍 กดปักหมุดที่ฉันอยู่ ชื่อที่ใกล้ๆ อ่านออกแล้ว ถ้าเคยปักที่นั่น แอปจะถามก่อน</li><li>🔎 ค้นที่เที่ยวในแผน อ่านชื่อออก รู้ว่าอยู่ตรงไหน และดูบนแผนที่ก่อนกดเพิ่มได้</li><li>📋 วางรหัสจาก Google Maps แม่นขึ้น ไม่แน่ใจแอปจะถามก่อน</li><li>🈯 เลือกภาษาชื่อสถานที่ได้แล้ว ทั้งในแผน คลิป และรูป (ไทย อังกฤษ หรือภาษาของประเทศนั้น)</li><li>🖼️ เซฟแผนทั้งทริปเป็นรูปโปสเตอร์ได้ อยู่ใน 🚗 เส้นทาง</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
     <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');

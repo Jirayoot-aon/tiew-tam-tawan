@@ -396,8 +396,20 @@ async function fillPin({ id, lat, lng }) { // the city and country of a pin that
   Object.assign(current.pin, more);
   if (other && !body.contains(document.activeElement)) openPin(id); // money, language and emergency numbers go by country
 }
+async function readableLater({ id, name, lat, lng, cc }) { // picked before its name was translated: do it now, and keep the name on the sign
+  let want = 'th';
+  try { want = localStorage.getItem('poster-lang') || 'th'; } catch { /* blocked */ }
+  const N = await PlaceNames.get([{ kind: 'place', name, lat, lng, cc }], want === 'lo' ? 'th' : want), s = N?.of('place', name), pin = await dbGet('pins', id);
+  if (!pin || pin.name !== name || !s || s === name || !PlaceNames.readableOnly(s)) return; // gone, or renamed by hand
+  Object.assign(pin, { name: s, local: name });
+  await dbPut('pins', pin);
+  await Plan.pinRenamed(pin);
+  if (current?.pin?.id !== id) return;
+  Object.assign(current.pin, { name: s, local: name });
+  if (!body.contains(document.activeElement)) openPin(id);
+}
 async function createPin(lat, lng, knownName, opts = {}) {
-  const pin = { id: opts.id || uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: opts.tripId ?? activeTrip.get() };
+  const pin = { id: opts.id || uid(), lat, lng, created: opts.created || Date.now(), name: 'สถานที่ใหม่', area: '', country: '', cc: '', note: '', tripId: opts.tripId ?? activeTrip.get(), ...(opts.local ? { local: opts.local } : {}) };
   if (opts.known) { // a place from the plan: save it at once, the phone may go back into the pocket or have no signal
     Object.assign(pin, opts.known, { name: knownName });
     await dbPut('pins', pin);
@@ -419,7 +431,7 @@ async function createPin(lat, lng, knownName, opts = {}) {
   toast(photos ? `ปักหมุดพร้อมรูป ${photos.length} รูปแล้ว 📍` : 'ปักหมุดแล้ว 📍');
   map.flyTo({ center: [lng, lat], zoom: 15, speed: 1.4 });
   openPin(pin.id);
-  Plan.joinPlan(pin, { taken: photos?.find((p) => p.taken)?.taken }).catch(() => {});
+  Plan.joinPlan(pin, { taken: photos?.find((p) => p.taken)?.taken }).catch(() => {}).then(() => { if (!PlaceNames.readableOnly(pin.name)) return readableLater(pin); }).catch(() => {});
   return pin;
 }
 
@@ -525,11 +537,11 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     else if (left) { left = false; showBack(); }
   };
   if (opts.back) setTimeout(showBack, 400);
-  const done = (la, ln, name) => { body.onclick = null; searchMarker?.remove(); searchMarker = null; closeSheet(); createPin(la, ln, name || null); };
+  const done = (la, ln, name, local) => { body.onclick = null; searchMarker?.remove(); searchMarker = null; closeSheet(); createPin(la, ln, name || null, { local }); };
   body.onclick = (e) => {
     const q = e.target.closest('[data-quick]'), a = e.target.closest('[data-ask]'), n = e.target.closest('[data-near]');
     if (q) { nameEl.value = road ? `${q.dataset.quick} แถว${road}` : q.dataset.quick; nameEl.focus(); nameEl.setSelectionRange(0, q.dataset.quick.length); }
-    else if (n) { const p = list[+n.dataset.near]; done(p.lat, p.lng, p.name); }
+    else if (n) { const p = list[+n.dataset.near]; done(p.lat, p.lng, p.show || p.name, signName(p)); }
     else if (a?.dataset.ask === 'go') done(lat, lng, nameEl.value.trim());
     else if (a?.dataset.ask === 'paste') pasteShared();
     else if (a?.dataset.ask === 'cancel') { searchMarker?.remove(); searchMarker = null; body.onclick = null; closeSheet(); }
@@ -567,20 +579,31 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     if (s.name) { nameEl.value = s.name; $('#askPasteBig')?.classList.add('hidden'); toast('ใส่ชื่อจาก Google Maps แล้ว ✨ กด 📍 ปักหมุด ได้เลย'); }
     else toast('ไม่เจอชื่อในข้อความที่วาง ลองคัดลอกใหม่อีกครั้ง', 3500);
   }
-  reverseGeocode(lat, lng).then((r) => {
+  const signName = (p) => (p.show ? p.name : p.local && !PlaceNames.readableOnly(p.local) ? p.local : ''); // what the sign at the door says
+  const whereCC = reverseGeocode(lat, lng).then((r) => {
     road = r.road || '';
     const w = $('#askWhere');
     if (w) w.textContent = [r.road, r.area].filter(Boolean).join(', ') || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
     if (document.body.contains(nameEl)) nameEl.placeholder = `พิมพ์เอง หรือเว้นว่างจะใช้ “${r.name}”`;
+    return r.cc;
   }).catch(() => { const w = $('#askWhere'); if (w) w.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`; });
-  nearNames(lat, lng).then((l) => {
-    list = l;
-    const box = $('#askNear');
-    if (!box) return;
-    box.innerHTML = l.length ? l.map((p, i) => `<button class="res" data-near="${i}"><span class="res-ic">${p.icon}</span>
-      <span><div class="res-nm">${esc(p.name)}</div><div class="res-sub">${p.d < 15 ? 'ตรงนี้เลย' : `ห่าง ${Math.round(p.d)} ม.`}${p.kind ? ` · ${esc(p.kind)}` : ''}</div></span></button>`).join('')
+  const box = $('#askNear'), drawNear = () => {
+    box.innerHTML = list.length ? list.map((p, i) => `<button class="res" data-near="${i}"><span class="res-ic">${p.icon}</span>
+      <span><div class="res-nm">${esc(p.show || p.name)}</div>${signName(p) ? `<div class="pl-sign">${esc(signName(p))}</div>` : ''}<div class="res-sub">${p.d < 15 ? 'ตรงนี้เลย' : `ห่าง ${Math.round(p.d)} ม.`}${p.kind ? ` · ${esc(p.kind)}` : ''}</div></span></button>`).join('')
       : '<p class="muted">แถวนี้ไม่มีชื่อในแผนที่ฟรี — พิมพ์ชื่อเองด้านบนได้เลย</p>';
-  }).catch(() => { const box = $('#askNear'); if (box) box.innerHTML = '<p class="muted">โหลดรายชื่อไม่ได้ (เน็ตไม่ดี?) พิมพ์ชื่อเองได้เลย</p>'; });
+  };
+  nearNames(lat, lng).then(async (l) => {
+    if (!box.isConnected) return;
+    list = l;
+    drawNear();
+    // names in letters we cannot read: the closest ones get one we can
+    const odd = l.filter((p) => !PlaceNames.readableOnly(p.name)).slice(0, 12), cc = odd.length ? await whereCC : '', want = localStorage.getItem('poster-lang') || 'th';
+    if (!odd.length || !box.isConnected) return;
+    const N = await PlaceNames.get(odd.map((p) => ({ kind: 'place', name: p.name, lat: p.lat, lng: p.lng, cc: p.cc || cc })), want === 'lo' ? 'th' : want, undefined, () => !box.isConnected).catch(() => null);
+    if (!N || !box.isConnected) return;
+    for (const p of odd) { const s = N.of('place', p.name); if (s !== p.name && PlaceNames.readableOnly(s)) p.show = s; }
+    drawNear();
+  }).catch(() => { if (box.isConnected) box.innerHTML = '<p class="muted">โหลดรายชื่อไม่ได้ (เน็ตไม่ดี?) พิมพ์ชื่อเองได้เลย</p>'; });
 }
 
 // photos: [{file, taken}] → resized and stored under the pin
@@ -1094,7 +1117,7 @@ async function openPin(id) {
   body.innerHTML = `
     <div class="head">
       <div class="ttl">
-        <input id="pinName" value="${esc(pin.name)}" aria-label="ชื่อสถานที่">
+        <input id="pinName" value="${esc(pin.name)}" aria-label="ชื่อสถานที่">${pin.local ? `<div class="pl-sign">🪧 ${esc(pin.local)}</div>` : ''}
         <div class="sub">${flag(pin.cc)} ${esc([pin.area, pin.country].filter(Boolean).join(', ') || `${pin.lat.toFixed(4)}, ${pin.lng.toFixed(4)}`)} · ${fmtDate(pin.created)}</div>
         <label class="trip-pick">📖 <select id="pinTrip">
           <option value="">ยังไม่อยู่ในทริปไหน</option>

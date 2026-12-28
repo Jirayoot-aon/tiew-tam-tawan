@@ -882,7 +882,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
   /* ---------------- dialogs ---------------- */
   let onSubmit = null;
-  function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; dlgUrls.splice(0).forEach((u) => URL.revokeObjectURL(u)); }
+  function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; endLook(); dlgUrls.splice(0).forEach((u) => URL.revokeObjectURL(u)); }
   function modal(title, html, submit, okText = 'บันทึก') {
     modalEl.innerHTML = `<form class="pl-dlg" novalidate><div class="pl-dh"><b>${title}</b><button type="button" class="icon" data-p="mclose" aria-label="ปิด">✕</button></div>${html}${submit ? `<button class="primary pl-wide">${okText}</button>` : ''}</form>`;
     onSubmit = submit;
@@ -1320,17 +1320,120 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   let searchSeq2 = 0, hits = [], typing = null, addDay = 0;
   function addPlace(day) {
     addDay = day;
-    modal(day ? `🔎 เพิ่มที่ในวันที่ ${day}` : '🔎 หาที่อยากไป', `<input id="plQ" class="ask-name" type="search" placeholder="ชื่อที่ หรือวางจาก Google Maps" enterkeyhint="search" autocomplete="off"><button type="button" class="chip" data-p="paste" style="margin-top:8px">📋 วางจาก Google Maps</button><div id="plHits"></div>`, () => { deepSearch(); return ''; }, '🔎 ค้นหา');
+    modal(day ? `🔎 เพิ่มที่ในวันที่ ${day}` : '🔎 หาที่อยากไป', `<input id="plQ" class="ask-name" type="search" placeholder="ชื่อที่ หรือวางจาก Google Maps" enterkeyhint="search" autocomplete="off"><button type="button" class="chip" data-p="paste" style="margin-top:8px">📋 วางจาก Google Maps</button><div id="plHits"></div><div id="plLook"></div>`, () => { if (closeUp) return addLooked() ? undefined : ''; deepSearch(); return ''; }, '🔎 ค้นหา');
     hits = [];
     $('#plQ').focus();
   }
-  const row = (h, i) => `<button type="button" class="res" data-p="pick" data-i="${i}"><span class="res-ic">${esc(h.icon)}</span><span><div class="res-nm">${esc(h.name)}</div><div class="res-sub">${esc(h.sub)}</div></span><b class="pl-plus">＋</b></button>`;
-  function showHits(q, list, state) {
-    if (!$('#plHits')) return;
-    hits = [...list, ...(q && q !== SPOT ? [{ name: q, sub: 'เพิ่มแค่ชื่อ ยังไม่มีตำแหน่งบนแผนที่', icon: '📝', nameOnly: true }] : [])];
-    $('#plHits').innerHTML = (state === 'loading' ? '<p class="muted"><span class="spin">🔎</span> กำลังค้นหา...</p>' : '') + (q ? hits.map(row).join('') : '');
+  // which place is it? A name we can read, the one on the sign, the town, and how far from the rest of this day
+  const reads = (s) => PlaceNames.readableOnly(s), readLang = () => { const l = tongue(P.plan).lang; return l === 'lo' ? 'th' : l; };
+  const titleOf = (h) => h.show || (h.name === SPOT ? SPOT : [h.name, h.local].find((s) => s && reads(s)) || h.name);
+  const signOf = (h) => [h.name, h.local].find((s) => s && s !== titleOf(h) && (!reads(s) || !h.show)) || '';
+  const townOf = (h) => (h.city && reads(h.city) ? h.city : h.town || '');
+  function whereOf(h) {
+    if (h.keep) return h.sub;
+    const parts = (h.planSub ?? h.sub ?? '').split(' · ').map((s) => [...new Set(s.split(', ').map((q) => (q === h.city ? townOf(h) : q)).filter((q) => q && reads(q)))].join(', ')).filter(Boolean);
+    const town = townOf(h);
+    if (town && !parts.some((s) => s.includes(town))) parts.push(town);
+    return parts.join(' · ');
   }
-  async function ownHits(q) {
+  function nearRef(h) { // the hotel or another place of the same day if there is one, else the closest place of the trip
+    if (!hasPos(h)) return null;
+    const l = P.plan.places.filter(hasPos).map((x) => ({ x, m: distM(h.lat, h.lng, x.lat, x.lng) })).sort((a, b) => a.m - b.m), day = l.filter((q) => addDay && !h.opt && q.x.day === addDay);
+    return day.find((q) => q.x.icon === '🛏️') || day[0] || l[0] || null;
+  }
+  function farTxt(h) {
+    const r = nearRef(h);
+    return r ? `<span class="pl-far ${r.m > 1.5e5 ? 'warn' : ''}">${r.m > 1.5e5 ? '⚠️ ' : ''}${r.m < 30 ? `ตรงกับ ${esc(nameOf(r.x))}` : `ห่างจาก ${esc(nameOf(r.x))} ${fmtDist(r.m)}`}</span>` : '';
+  }
+  const row = (h, i) => {
+    const sign = h.opt ? '' : signOf(h), where = whereOf(h);
+    return `<button type="button" class="res" data-p="pick" data-i="${i}"><span class="res-ic">${esc(h.icon)}</span><span><div class="res-nm">${esc(titleOf(h))}</div>${sign ? `<div class="pl-sign">${esc(sign)}</div>` : ''}${where ? `<div class="res-sub">${esc(where)}</div>` : ''}${h.nameOnly ? '' : h.aside != null ? `<span class="pl-far">ห่างจากจุดที่วาง ${h.aside} ม.</span>` : farTxt(h)}</span><b class="pl-plus">${h.nameOnly ? '＋' : '›'}</b></button>`;
+  };
+  function showHits(q, list, state, head = '') {
+    if (!$('#plHits')) return;
+    hits = [...list, ...(q && q !== SPOT ? [{ name: q, sub: 'เพิ่มแค่ชื่อ ยังไม่มีตำแหน่งบนแผนที่', icon: '📝', nameOnly: true, keep: true }] : [])];
+    drawHits(q, state, head);
+  }
+  function drawHits(q, state, head = '') {
+    if ($('#plHits')) $('#plHits').innerHTML = (state === 'loading' ? '<p class="muted"><span class="spin">🔎</span> กำลังค้นหา...</p>' : '') + head + (q ? hits.map(row).join('') : '');
+  }
+  async function readNames(q, seq, head) { // names in letters we cannot read: look them up, then draw the list again
+    const gone = () => seq !== searchSeq2 || !P || !$('#plHits'), cc = mainCC(P.plan), ask = [];
+    for (const h of hits) {
+      if (h.nameOnly || !hasPos(h)) continue;
+      if (h.name !== SPOT && !reads(titleOf(h))) ask.push({ kind: 'place', name: h.name, lat: h.lat, lng: h.lng, cc: h.cc || cc });
+      if (h.city && !reads(h.city)) ask.push({ kind: 'city', name: h.city, lat: h.lat, lng: h.lng, cc: h.cc || cc });
+    }
+    if (!ask.length) return;
+    let N = null;
+    try { N = await PlaceNames.get(ask, readLang(), undefined, gone); } catch { /* the list stays as it is */ }
+    if (gone() || !N) return;
+    for (const h of hits) {
+      if (h.nameOnly || h.opt) continue;
+      const s = h.name !== SPOT && !reads(titleOf(h)) ? N.of('place', h.name) : '', c = h.city && !reads(h.city) ? N.of('city', h.city) : '';
+      if (s && reads(s)) h.show = s;
+      if (c && reads(c)) h.town = c;
+    }
+    drawHits(q, '', head);
+    if (closeUp) drawLook();
+  }
+
+  /* ---- one place up close, before it goes into the plan ---- */
+  let closeUp = null, lookMap = null; // closeUp: { h, move }
+  function endLook() { lookMap?.remove(); lookMap = null; closeUp = null; el('.pl-dlg')?.classList.remove('looking'); $('#plLook')?.replaceChildren(); }
+  function look(h, move = false) {
+    if (!$('#plLook')) return;
+    endLook();
+    closeUp = { h, move };
+    el('.pl-dlg').classList.add('looking');
+    $('#plQ').blur();
+    const nameless = h.name === SPOT;
+    $('#plLook').innerHTML = `<div class="pl-lmap"><div></div>${move ? '<i class="pl-aim">📍</i>' : ''}</div>${move ? '<p class="muted">เลื่อนแผนที่ให้ปลายหมุดชี้ตรงที่ที่ใช่</p>' : ''}<div class="pl-linfo"></div>
+      ${nameless ? F('ที่นี่ชื่ออะไร', inp('spot', '', 'maxlength="80" placeholder="พิมพ์ชื่อที่นี่" autocomplete="off"')) : ''}
+      <button type="button" class="primary pl-wide" data-p="yes">${addDay ? `✅ ใช่ เพิ่มในวันที่ ${addDay}` : '✅ ใช่ เก็บไว้เลย'}</button>
+      <div class="row"><a class="chip" data-g target="_blank" rel="noopener">🔎 เช็กใน Google Maps</a><button type="button" class="chip" data-p="back">‹ กลับไปดูอันอื่น</button></div>`;
+    drawLook();
+    drawLookMap();
+    el('.pl-dlg').scrollTop = 0;
+  }
+  function drawLook() {
+    const { h } = closeUp, sign = signOf(h), where = whereOf(h), box2 = $('#plLook .pl-linfo');
+    if (!box2) return;
+    box2.innerHTML = `${h.name === SPOT ? '' : `<b>${esc(h.icon)} ${esc(titleOf(h))}</b>${sign ? `<div class="pl-sign">${esc(sign)}</div>` : ''}`}${where ? `<div class="res-sub">${esc(where)}</div>` : ''}${farTxt(h)}`;
+    $('#plLook [data-g]').href = h.name === SPOT ? `https://www.google.com/maps/search/?api=1&query=${h.lat.toFixed(6)},${h.lng.toFixed(6)}` : `https://www.google.com/maps/search/${encodeURIComponent(signOf(h) || h.name)}/@${h.lat.toFixed(6)},${h.lng.toFixed(6)},17z`;
+  }
+  function drawLookMap() {
+    const { h, move } = closeUp, me = closeUp, r = nearRef(h);
+    let style = 'https://tiles.openfreemap.org/styles/liberty';
+    try { // the look of the main map, without what is drawn on it for the trip
+      const s = map.getStyle(), own = new Set(Object.keys(s.sources).filter((k) => s.sources[k].type === 'geojson'));
+      style = { ...s, projection: { type: 'mercator' }, sources: Object.fromEntries(Object.entries(s.sources).filter(([k]) => !own.has(k))), layers: s.layers.filter((l) => !own.has(l.source)) };
+      delete style.terrain; delete style.sky;
+    } catch { /* the main map is still loading */ }
+    try {
+      lookMap = new maplibregl.Map({ container: $('#plLook .pl-lmap > div'), style, center: [h.lng, h.lat], zoom: move ? 12 : 15.3, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, fadeDuration: 0 });
+      lookMap.touchZoomRotate.disableRotation();
+      lookMap.on('error', () => {}); // a missing piece of map says nothing about the place
+      const mark = (cls, txt, x, c, anchor) => { const m = document.createElement('div'); m.className = cls; m.textContent = txt; if (c) m.style.setProperty('--c', c); new maplibregl.Marker({ element: m, anchor }).setLngLat([x.lng, x.lat]).addTo(lookMap); };
+      const no = new Map(chain(P.plan).stops.filter((s) => s.x).map((s) => [s.x, s.no]));
+      for (const x of P.plan.places.filter(hasPos)) mark('pl-mark', no.get(x) || '★', x, dayColor(x.day || 0));
+      if (!move) mark('pl-here', '📍', h, '', 'bottom');
+      if (!move && r && r.m > 300 && r.m < 4000) lookMap.fitBounds(new maplibregl.LngLatBounds([h.lng, h.lat], [h.lng, h.lat]).extend([r.x.lng, r.x.lat]), { padding: 44, maxZoom: 15.3, duration: 0 });
+      if (move) lookMap.on('moveend', () => { if (closeUp !== me) return; const c = lookMap.getCenter(); Object.assign(h, { lat: c.lat, lng: c.lng }); drawLook(); });
+    } catch { $('#plLook .pl-lmap')?.remove(); } // no map: the words are still there
+  }
+  function addLooked() {
+    const { h } = closeUp;
+    if (h.name === SPOT) { const i = el('.pl-dlg [name=spot]'), s = i.value.trim().slice(0, 80); if (!s) { i.focus(); toast('พิมพ์ชื่อที่นี่ก่อนนะ', 2500); return false; } h.name = s; }
+    P.plan.places.push(toPlace(h, addDay));
+    closeModal();
+    toast(addDay ? `เพิ่มในวันที่ ${addDay} แล้ว ✓` : '⭐ เก็บไว้แล้ว');
+    return true;
+  }
+  const aimHere = () => { // no code or name helps: point at it on the map
+    const o = hits.find((x) => x.opt), x = P.plan.places.find((q) => hasPos(q) && q.day === addDay) || P.plan.places.find(hasPos), c = o || x || map.getCenter();
+    look({ name: SPOT, lat: c.lat, lng: c.lng, icon: '🎯', sub: '' }, true);
+  };  async function ownHits(q) {
     return (await ownPinHits(q)).map((p) => ({ name: p.name, lat: p.lat, lng: p.lng, cc: p.cc, city: p.area, icon: '📍', sub: `หมุดของเรา · ${[p.area, p.country].filter(Boolean).join(', ')}` }));
   }
   function pasted(q) { // a Google Maps link or coordinates
@@ -1340,20 +1443,37 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (!s.name) toast('ลิงก์สั้นเปิดดูตำแหน่งไม่ได้ พิมพ์ชื่อ หรือคัดลอกรหัสแบบ XF5R+8C ในหน้าร้านแทนนะ', 3500);
     return { q: s.name, list: null };
   }
-  async function fromPlus(raw, seq) { // the spot itself, then the named places around it
+  function byNear(l) { // branches of one shop: the nearest first; another country last
+    const first = new Map(), far = (h) => { const r = nearRef(h); return r ? r.m : 0; };
+    l.forEach((h, i) => { const t = titleOf(h).toLowerCase(); if (!first.has(t)) first.set(t, i); });
+    return l.map((h) => ({ h, m: far(h), i: first.get(titleOf(h).toLowerCase()) })).sort((a, b) => (a.m > 3e5) - (b.m > 3e5) || a.i - b.i || a.m - b.m).map((x) => x.h);
+  }
+  const AIM = '<button type="button" class="chip pl-aimb" data-p="aim">🗺️ เลื่อนแผนที่ไปเลือกเอง</button>';
+  async function fromPlus(raw, seq) { // a code from Google Maps: where is it? When it could be two places, ask
     showHits('', [], 'loading');
     let s;
-    try { s = await spotFromPlus(raw, () => seq !== searchSeq2); } catch { s = { why: 'ถอดรหัสไม่ได้ (เน็ตไม่ดี?) ลองอีกครั้งนะ' }; }
+    const refs = P.plan.places.filter(hasPos).map((x) => ({ lat: x.lat, lng: x.lng, name: nameOf(x) }));
+    try { s = await spotFromPlus(raw, () => seq !== searchSeq2, refs); } catch { s = { why: 'ถอดรหัสไม่ได้ (เน็ตไม่ดี?) ลองอีกครั้งนะ' }; }
     if (seq !== searchSeq2 || !$('#plHits')) return;
-    if (s.why) { $('#plHits').innerHTML = `<p class="muted">${esc(s.why)}</p>`; return; }
-    const at = { name: SPOT, lat: s.lat, lng: s.lng, icon: '🎯', sub: s.sub };
-    showHits(at.name, [at], 'loading');
+    if (s.why) { hits = []; $('#plHits').innerHTML = `<p class="muted">${esc(s.why)}</p>${AIM}`; return; }
+    if (s.options) {
+      const one = s.options.length === 1;
+      showHits(SPOT, s.options.map((o) => ({ name: SPOT, show: `แถว ${o.label}`, lat: o.lat, lng: o.lng, icon: '🎯', sub: '', opt: true })), '', `<p class="pl-ask">⚠️ ${one ? 'ไม่รู้จักชื่อเมืองในรหัสนี้ น่าจะเป็นแถวนี้ แตะเพื่อดูบนแผนที่' : 'รหัสนี้เป็นไปได้มากกว่าหนึ่งที่ แตะดูอันที่ใช่'}</p>`);
+      $('#plHits').insertAdjacentHTML('beforeend', AIM);
+      return;
+    }
+    await atSpot(s, seq);
+  }
+  async function atSpot(s, seq) { // the spot itself, and the named places around it
+    const at = { name: SPOT, lat: s.lat, lng: s.lng, icon: '🎯', sub: s.sub || '', keep: true };
+    showHits(SPOT, [at], 'loading');
     let l = [];
     try { l = await nearNames(s.lat, s.lng); } catch { /* the spot alone is fine */ }
     if (seq !== searchSeq2) return;
-    showHits(at.name, [...l.slice(0, 6).map((p) => ({ ...p, sub: [`ห่างจากจุดที่วาง ${Math.round(p.d)} ม.`, p.kind].filter(Boolean).join(' · '), planSub: p.kind || '' })), at]);
-  }
-  async function find(deep) {
+    const head = l.length ? '<p class="muted">ที่ใกล้จุดที่วาง ถ้าไม่มีที่ที่ใช่ แตะ 🎯 ด้านล่างแล้วตั้งชื่อเอง</p>' : '';
+    showHits(SPOT, [...l.slice(0, 6).map((p) => ({ ...p, sub: [`ห่างจากจุดที่วาง ${Math.round(p.d)} ม.`, p.kind].filter(Boolean).join(' · '), planSub: [p.kind, p.city].filter(Boolean).join(' · '), aside: Math.round(p.d) })), at], '', head);
+    readNames(SPOT, seq, head);
+  }  async function find(deep) {
     const seq = ++searchSeq2, raw = $('#plQ')?.value.trim() || '';
     clearTimeout(typing);
     if (raw.length < 2) return showHits('', []);
@@ -1367,7 +1487,8 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const go = async () => {
       const [a, b, s] = await Promise.allSettled([deep ? nominatimSearch(q, () => seq !== searchSeq2) : [], photonSearch(q), shopHits(q, deep)]);
       if (seq !== searchSeq2) return;
-      showHits(q, [...own, ...withShops(s.value || [], mergePlaces(a.value || [], b.value || []))]);
+      showHits(q, [...own, ...byNear(withShops((s.value || []).map((x) => ({ ...x, dist: null })), mergePlaces(a.value || [], b.value || [])))]);
+      setTimeout(() => { if (seq === searchSeq2) readNames(q, seq); }, deep ? 0 : 900); // not for every letter typed
       if (b.status === 'rejected' && !(a.value || []).length) toast('ค้นไม่ได้ (เน็ตไม่ดี?) เพิ่มแค่ชื่อไว้ก่อนได้', 3000);
     };
     if (deep) go(); else typing = setTimeout(go, 350);
@@ -1522,7 +1643,17 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     costDel: (d) => { drop(P.plan.costs, d.id); closeModal(); return true; },
     budget: async () => { const v = prompt('งบรวมทั้งทริป (บาท)', P.plan.budget || ''); if (v === null) return false; P.plan.budget = num(v.replace(/,/g, '')); return true; },
     add: (d) => addPlace(+d.day),
-    pick: (d) => { const h = hits[+d.i]; if (!h?.name) return false; if (h.name === SPOT) h.name = (prompt('ที่นี่ชื่ออะไร', '') || '').trim().slice(0, 80) || SPOT; P.plan.places.push(toPlace(h, addDay)); closeModal(); toast(addDay ? `เพิ่มในวันที่ ${addDay} แล้ว ✓` : '⭐ เก็บไว้แล้ว'); return true; },
+    pick: (d) => {
+      const h = hits[+d.i];
+      if (!h?.name) return false;
+      if (h.opt) { atSpot({ ...h, sub: h.show }, ++searchSeq2); return false; }
+      if (!h.nameOnly) { look(h); return false; }
+      P.plan.places.push(toPlace(h, addDay)); closeModal(); toast(addDay ? `เพิ่มในวันที่ ${addDay} แล้ว ✓` : '⭐ เก็บไว้แล้ว');
+      return true;
+    },
+    yes: addLooked,
+    back: () => { endLook(); return false; },
+    aim: () => { aimHere(); return false; },
     paste: async () => {
       let t = '';
       try { t = (await navigator.clipboard.readText()).trim(); } catch { /* blocked */ }

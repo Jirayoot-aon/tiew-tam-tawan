@@ -134,6 +134,21 @@ const PlaceNames = (() => {
   }
   const now = (x, lang) => (x.name && Number.isFinite(x.lat) ? pick(x, known[keyOf(x)] || {}, lang) : x.name); // at once, from what was found before
   const readableOnly = (s) => !OTHER.test(s || '');
+  /* where are the towns with these names? One list per name, every town in the world that is called that. */
+  async function towns(names) {
+    const forms = (n) => [...new Set([n, n.replace(/^(จังหวัด|อำเภอ|เขต|เมือง|ตำบล|นคร)\s*/, ''), n.replace(/[\s-]+(district|ward|prefecture|city|province|gun|ku|shi|cho|machi|town)$/i, '')])].filter((x) => x.length > 1);
+    const found = await Promise.all(names.slice(0, 4).map(async (n) => {
+      const got = await Promise.all(forms(n).map((search) => wiki({ action: 'wbsearchentities', search, language: written(search) || 'en', uselang: 'en', type: 'item', limit: 12 }).then((j) => (j.search || []).filter((s) => same(s.match?.text) === same(search) || same(s.label) === same(search)))));
+      const all = got.flat(), real = all.filter((s) => /\b(town|city|village|ward|district|municipality|prefecture|province|county|capital|settlement|commune|borough|subprefecture|human settlement|region|state)\b/i.test(s.description || '') && !/station|school|line|clan|domain|castle|surname|dissolved|former/i.test(s.description || ''));
+      return new Map((real.length ? real : all).map((s) => [s.id, s.label || n])); // a mountain or a station of the same name only when there is no town
+    }));
+    const ids = [...new Set(found.flatMap((m) => [...m.keys()]))].slice(0, 50), at = {};
+    if (ids.length) {
+      const j = await wiki({ action: 'wbgetentities', ids: ids.join('|'), props: 'claims|labels', languages: 'th' });
+      for (const [id, e] of Object.entries(j.entities || {})) { const v = e.claims?.P625?.[0]?.mainsnak?.datavalue?.value; if (v) at[id] = { lat: v.latitude, lng: v.longitude, th: e.labels?.th?.value }; }
+    }
+    return found.map((m) => [...m].filter(([id]) => at[id]).map(([id, name]) => ({ lat: at[id].lat, lng: at[id].lng, name: at[id].th || name })));
+  }
   const label = (lang) => { try { return new Intl.DisplayNames([lang], { type: 'language' }).of(lang); } catch { return ''; } };
-  return { get, now, langOf, label, readableOnly };
+  return { get, now, towns, langOf, label, readableOnly };
 })();

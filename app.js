@@ -274,8 +274,9 @@ map.on('click', async (e) => {
   placePopup(shopPlace(s));
 });
 // a place from Shops → the shape used by search results and popups
+const readFirst = (n, alt) => (alt && !PlaceNames.readableOnly(n) && PlaceNames.readableOnly(alt) ? [alt, n] : [n, alt || '']); // the name we can read, then the one on the sign
 const shopPlace = (s) => ({
-  name: s.n, local: s.alt || '', lat: s.lat, lng: s.lng, kind: s.s || '', icon: PLACE_KIND[s.k]?.[0] || '📍', city: s.city || '', cc: s.cc || '',
+  name: readFirst(s.n, s.alt)[0], local: readFirst(s.n, s.alt)[1], lat: s.lat, lng: s.lng, kind: s.s || '', icon: PLACE_KIND[s.k]?.[0] || '📍', city: s.city || '', cc: s.cc || '',
   addr: [s.a, s.city].filter(Boolean).join(', '), phone: s.t || '', web: /^https?:\/\//i.test(s.w || '') ? s.w : '', dist: s.dist,
   sub: [s.s, [s.a, s.city].filter(Boolean).join(', ')].filter(Boolean).join(' · '),
 });
@@ -428,14 +429,15 @@ const QUICK_NAMES = [['🍜', 'ร้านอาหาร'], ['☕', 'คาเ
   ['🛍️', 'ร้านค้า'], ['🧺', 'ตลาด'], ['⛽', 'จุดแวะพัก'], ['🏠', 'บ้านเพื่อน']];
 async function nearNames(lat, lng) {
   const [sh, ph] = await Promise.allSettled([Shops.near(lat, lng, 300),
-    fetchJSON(`https://photon.komoot.io/reverse?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}&limit=25&radius=0.3&lang=default`, undefined, 8000)]);
+    fetchJSON(`https://photon.komoot.io/reverse?lat=${lat.toFixed(6)}&lon=${lng.toFixed(6)}&limit=25&radius=0.3&lang=en`, undefined, 8000)]);
   if (sh.status === 'rejected' && ph.status === 'rejected') throw ph.reason;
   const seen = new Set(), out = [];
   for (const s of sh.value || []) {
     if (seen.has(s.n)) continue;
     seen.add(s.n);
     if (s.alt) seen.add(s.alt);
-    out.push({ name: s.n, lat: s.lat, lng: s.lng, icon: PLACE_KIND[s.k]?.[0] || '📍', kind: s.s, d: s.dist });
+    const [name, local] = readFirst(s.n, s.alt);
+    out.push({ name, local, lat: s.lat, lng: s.lng, icon: PLACE_KIND[s.k]?.[0] || '📍', kind: s.s, d: s.dist, city: s.city || '', cc: s.cc || '' });
   }
   for (const f of ph.value?.features || []) {
     const p = f.properties, [x, y] = f.geometry.coordinates, nm = (p.name || '').trim();
@@ -551,7 +553,7 @@ function askPlaceName(lat, lng, acc, opts = {}) {
     if (code) {
       toast('<span class="spin">🔎</span> กำลังถอดรหัส...', 0);
       let p;
-      try { p = await spotFromPlus(t); } catch { p = { why: 'ถอดรหัสไม่ได้ ลองอีกครั้งนะ' }; }
+      try { p = await spotFromPlus(t, undefined, [{ lat, lng, name: 'หมุดนี้' }]); if (p.options) p = p.options[0]; } catch { p = { why: 'ถอดรหัสไม่ได้ ลองอีกครั้งนะ' }; }
       if (!document.body.contains(nameEl)) return toast('', 1);
       if (p.why) return toast(esc(p.why), 4000);
       toast('', 1);
@@ -702,7 +704,10 @@ const isShortLink = (q) => /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//i.t
 const OLC = '23456789CFGHJMPQRVWX';
 function plusIn(text) {
   const t = text.replace(/https?:\/\/\S+/g, ' '), m = t.match(/(?:^|[\s,(])((?:[2-9CFGHJMPQRVWX]{2}){2,4}\+[2-9CFGHJMPQRVWX]{2,3})(?=$|[\s,)])/i);
-  return m && { code: m[1].toUpperCase(), near: t.replace(m[1], ' ').replace(/[(),\s]+/g, ' ').trim() };
+  if (!m) return m;
+  const at = t.split('\n').find((l) => l.includes(m[1])).replace(m[1], ' ').trim(), rest = at || t.replace(m[1], ' ').trim(); // the shop's own name may be on another line
+  const parts = rest.split(/[,、()\n]/.test(rest) ? /[,、()\n]+/ : /\s+/).map((s) => s.trim()).filter((s) => s && !/^(ประเทศ.*|ญี่ปุ่น|japan|ไทย|thailand)$/i.test(s));
+  return { code: m[1].toUpperCase(), near: parts.join(' '), parts };
 }
 function olcDecode(code) { // middle of the square
   const c = code.replace('+', '');
@@ -721,27 +726,66 @@ function olcNear(code, ref) { // put back the digits a short code leaves out, ch
   if (ref.lng + res / 2 < p.lng) p.lng -= res; else if (ref.lng - res / 2 > p.lng) p.lng += res;
   return p;
 }
-async function spotFromPlus(text, isStale) { // → { lat, lng, sub } or { why }
-  const { code, near } = plusIn(text);
+/* refs: places we already know are on this trip, [{ lat, lng, name }].
+   → { lat, lng, sub } when sure; { options: [{ lat, lng, label, m, ref }] } when it could be more than one spot; { why } when lost */
+async function spotFromPlus(text, isStale = () => false, refs = []) {
+  const { code, near, parts } = plusIn(text);
   if (code.indexOf('+') === 8) return { ...olcDecode(code), sub: code };
+  const byRef = (p) => refs.map((ref) => ({ ref, m: distM(p.lat, p.lng, ref.lat, ref.lng) })).sort((a, b) => a.m - b.m)[0];
+  const spots = []; // squares found so far; two ways to the same square count once
+  const add = (ref, label, sure) => {
+    const p = olcNear(code, ref), old = spots.find((q) => distM(q.lat, q.lng, p.lat, p.lng) < 50);
+    if (old) { old.sure ||= sure; old.votes++; } else spots.push({ ...p, label, sure, votes: 1 });
+  };
+  const done = (s) => ({ lat: s.lat, lng: s.lng, sub: `${code}${s.label ? ` · แถว ${s.label}` : ''}` });
+  const unsure = async () => {
+    if (refs.length && !spots.some((s) => s.sure)) { // nobody knows the town: the spots around the rest of the trip that this code fits, by the name of their town
+      const around = [];
+      for (const r of refs) for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) {
+        const p = olcNear(code, { lat: r.lat + a, lng: r.lng + b }), m = byRef(p).m;
+        if (m < 1.3e5 && ![...spots, ...around].some((q) => distM(q.lat, q.lng, p.lat, p.lng) < 50)) around.push({ ...p, m });
+      }
+      for (const p of around.sort((a, b) => a.m - b.m).slice(0, 5)) {
+        try { const g = await nomiQueued(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${p.lat}&lon=${p.lng}&zoom=10&accept-language=th,en`, isStale), d = g.address || {}, town = d.city || d.town || d.village || d.county; if (town) spots.push({ ...p, label: town, sure: false, votes: 1 }); } catch (e) { if (e.message === 'stale') throw e; spots.push({ ...p, label: byRef(p).ref.name, sure: false, votes: 1 }); } // no town: in the sea
+      }
+    }
+    if (!spots.length) return { why: near ? `หาเมือง “${near}” ไม่เจอ ลองพิมพ์ชื่อเมืองเป็นภาษาอังกฤษต่อท้ายรหัสแทน` : 'รหัสนี้ต้องมีชื่อเมืองต่อท้าย เช่น “XF5R+8C กรุงเทพ” พิมพ์ชื่อเมืองเพิ่มได้เลย' };
+    return { options: spots.map((s) => ({ ...s, ...byRef(s) })).sort((a, b) => (a.m ?? 0) - (b.m ?? 0)).slice(0, 4).map(({ lat, lng, label, m, ref }) => ({ lat, lng, label, m, ref, sub: code })) };
+  };
   if (!near) {
+    if (refs.length) return unsure();
     const ref = map.getZoom() >= 9 ? map.getCenter() : here;
-    return ref ? { ...olcNear(code, ref), sub: `${code} · แถวที่แผนที่เปิดอยู่` } : { why: 'รหัสนี้ต้องมีชื่อเมืองต่อท้าย เช่น “XF5R+8C กรุงเทพ” พิมพ์ชื่อเมืองเพิ่มได้เลย' };
+    return ref ? { ...olcNear(code, ref), sub: `${code} · แถวที่แผนที่เปิดอยู่` } : unsure();
   }
-  const w = near.split(' '), cut = [near, w.slice(1).join(' '), w.slice(0, -1).join(' '), w.slice(1, -1).join(' '), w.slice(-2).join(' '), ...w];
-  const spans = (r) => { const [s, n, a, b] = r.box.map(Number); return Math.max(n - s, b - a); };
-  const inside = (r, o) => { const [s, n, a, b] = o.box.map(Number); return r.lat >= s && r.lat <= n && r.lng >= a && r.lng <= b; };
-  let big = null;
-  for (const q of [...new Set(cut)].filter(Boolean).slice(0, 7)) {
-    const list = (await nominatimSearch(q, isStale)).filter((x) => x.zoomOut && x.box), top = list[0];
-    if (!top || spans(top) > 6) continue; // a country says nothing about which square
-    const town = list.find((r) => spans(r) < 1 && (r === top || inside(r, top)) && (!big || inside(r, big))); // "Fukuoka" → the prefecture first, then the city in it
-    if (town) return { ...olcNear(code, town), sub: `${code} · แถว ${[town.name, town.city].filter((x, i, a) => x && a.indexOf(x) === i).join(', ')}` };
-    big ||= top; // a whole province: the square could be the wrong one
+  const settle = () => { // enough to go on?
+    const sure = spots.filter((s) => s.sure);
+    if (sure.length === 1) return done(sure[0]);
+    if (sure.length < 2 || !refs.length) return null;
+    const by = sure.map((s) => ({ s, m: byRef(s).m })).sort((a, b) => a.m - b.m);
+    return by[0].m < 4e4 && by[1].m > 8e4 ? done(by[0].s) : null; // two towns with one name: the one this trip goes to
+  };
+  // the first word is the town itself, the others say which province it is in
+  const [own, ...around] = await PlaceNames.towns(parts).catch(() => []), zone = around.flat();
+  if (isStale()) throw new Error('stale');
+  const close = (t, l, far) => l.some((o) => distM(t.lat, t.lng, o.lat, o.lng) < far);
+  for (const t of own || []) if (zone.length ? close(t, zone, 1.5e5) : close(t, refs, 1.5e5)) add(t, t.name, true);
+  let r = settle();
+  if (r) return r;
+  const spans = (q) => { const [s, n, x, y] = q.box.map(Number); return Math.max(n - s, y - x); };
+  for (const q of [...new Set([near, parts.slice(0, 2).join(' '), parts[0], parts.slice(1).join(' ')])].filter(Boolean)) {
+    if (spots.some((s) => s.sure) && q !== near) break;
+    const own1 = q === near || q.startsWith(parts[0]), town = (await nominatimSearch(q, isStale)).find((x) => x.zoomOut && x.box && spans(x) < 1);
+    if (town) add(town, [town.name, town.city].filter((x, i, l) => x && l.indexOf(x) === i).join(', '), q === near || (own1 && (zone.length ? close(town, zone, 1.5e5) : false)));
+    if ((r = settle())) return r;
   }
-  return big ? { ...olcNear(code, big), sub: `${code} · ⚠️ เช็กบนแผนที่ก่อนว่าถูกที่ไหม` } : { why: `หาเมือง “${near}” ไม่เจอ ลองพิมพ์ชื่อเมืองต่อท้ายรหัสแทน` };
-}
-const COPY_HOW = 'ใน Google Maps แตะร้าน → เลื่อนลงหารหัสแบบ <b>XF5R+8C</b> → แตะเพื่อคัดลอก → กลับมากด 📋';
+  for (const t of own || []) add(t, t.name, false);
+  for (const z of zone) if (refs.length ? close(z, refs, 3e5) : spots.length === 0) add(z, z.name, false);
+  if (refs.length) { // the province and the places of this trip point to the same square: good enough
+    const best = spots.map((s) => ({ s, m: byRef(s).m })).filter((x) => x.m < 4e4 && x.s.votes > 1);
+    if (best.length === 1 && spots.length === 1) return done(best[0].s);
+  } else if (spots.length === 1) return { ...done(spots[0]), sub: `${done(spots[0]).sub} · ⚠️ เช็กบนแผนที่ก่อนว่าถูกที่ไหม` };
+  return unsure();
+}const COPY_HOW = 'ใน Google Maps แตะร้าน → เลื่อนลงหารหัสแบบ <b>XF5R+8C</b> → แตะเพื่อคัดลอก → กลับมากด 📋';
 
 async function photonSearch(q) {
   const c = map.getCenter();
@@ -769,7 +813,7 @@ async function nominatimSearch(q, isStale) {
     const name = n['name:th'] || n['name:en'] || r.name || r.display_name.split(',')[0];
     const where = [a.suburb || a.city_district, a.city || a.town || a.village || a.county, a.state, a.country].filter(Boolean);
     return {
-      name, local: r.name && r.name !== name ? r.name : '', lat: +r.lat, lng: +r.lon, city: a.city || a.town || a.village || a.county || a.state || '', cc: (a.country_code || '').toUpperCase(),
+      name, local: [n.name, r.name].find((s) => s && s !== name) || '', lat: +r.lat, lng: +r.lon, city: a.city || a.town || a.village || a.county || a.state || '', cc: (a.country_code || '').toUpperCase(),
       icon: RES_IC[r.type] || RES_IC[r.category] || '📍',
       sub: [KIND_TH[r.type] || '', [...new Set(where)].slice(0, 3).join(', ')].filter(Boolean).join(' · '),
       box: r.boundingbox, zoomOut: ZOOM_OUT_TYPES.includes(r.type) || r.addresstype === 'city',
@@ -797,6 +841,7 @@ async function shopHits(q, deep) {
 // Nearby shops first, unless the text is the name of a city/country
 function withShops(shops, places, n = 5) {
   if (!shops.length) return places;
+  for (const p of places) p.local ||= shops.find((s) => s.local && s.name === p.name && distM(s.lat, s.lng, p.lat, p.lng) < 60)?.local || ''; // the name on the sign
   const fresh = shops.filter((s) => !places.some((p) => distM(s.lat, s.lng, p.lat, p.lng) < 60 && (p.name === s.name || p.name === s.local))).slice(0, n)
     .map((s) => ({ ...s, sub: [s.dist != null ? `ห่าง ${fmtDist(s.dist)}` : '', s.sub].filter(Boolean).join(' · '), planSub: s.sub }));
   return places[0]?.zoomOut ? [...places, ...fresh] : [...fresh, ...places];
@@ -896,6 +941,11 @@ async function goPlus(q) {
   try { s = await spotFromPlus(q, () => seq !== searchSeq); } catch { s = { why: 'ถอดรหัสไม่ได้ (เน็ตไม่ดี?) ลองกด 🔎 อีกครั้งนะ' }; }
   if (seq !== searchSeq) return;
   if (s.why) { results.innerHTML = `<p class="muted">${esc(s.why)}</p>`; return; }
+  if (s.options) { // could be more than one place: let the owner say which
+    searchHits = s.options.map((o) => ({ ...spotHit(o), name: `แถว ${o.label}` , noName: true }));
+    results.innerHTML = `<div class="res-head">⚠️ รหัสนี้เป็นไปได้มากกว่าหนึ่งที่ แตะดูทีละอัน</div>${searchHits.map((h, i) => `<button class="res" data-resplace="${i}"><span class="res-ic">🎯</span><span><div class="res-nm">${esc(h.name)}</div><div class="res-sub">${esc(h.sub)}</div></span></button>`).join('')}`;
+    return;
+  }
   results.classList.add('hidden');
   $('#q').blur();
   showSearchPlace(spotHit(s));

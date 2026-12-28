@@ -287,6 +287,19 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .pl-tick { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-size: 15px; font-weight: 600; }
 .pl-tick input { width: 22px; height: 22px; flex: none; accent-color: #2bb673; }
 .pl-plus { margin-left: auto; font-size: 20px; }
+.pl-sign { font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.pl-far { display: inline-block; margin-top: 2px; font-size: 12px; font-weight: 700; color: #5b4b8a; }
+.pl-far.warn { color: #b3261e; }
+.pl-ask { margin: 10px 0 4px; padding: 9px 12px; font-size: 13.5px; background: #fff1b8; border: 2.5px solid var(--ink); border-radius: 14px; }
+.pl-aimb { margin: 8px 0; }
+.pl-dlg.looking > :not(.pl-dh, #plLook) { display: none; }
+.pl-lmap { position: relative; height: min(260px, 34vh); margin-bottom: 10px; overflow: hidden; border: 3px solid var(--ink); border-radius: 18px; }
+.pl-lmap > div { position: absolute; inset: 0; }
+.pl-lmap .pl-mark { min-width: 24px; height: 24px; font-size: 11px; border-width: 2px; box-shadow: none; cursor: default; }
+.pl-here, .pl-aim { font-size: 38px; font-style: normal; line-height: 1; filter: drop-shadow(1px 2px 0 rgba(43, 33, 64, .5)); }
+.pl-aim { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); pointer-events: none; }
+.pl-linfo { margin-bottom: 10px; }
+.pl-linfo > b { display: block; font-size: 17px; line-height: 1.35; }
 #plQ { margin-bottom: 8px; }
 
 /* entry points in the rest of the app */

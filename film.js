@@ -273,9 +273,9 @@ const Film = (() => {
     for (const x of acts) if (x.t0 < f.t) { ctx.fillStyle = x.k === 'air' ? '#8fd3ff' : x.d ? data.days[x.d].c : '#ffd84d'; ctx.fillRect(14 + (bw * x.t0) / f.total, by, (bw * Math.min(x.dur, f.t - x.t0)) / f.total + 1, 11); }
     ctx.restore();
     rr(14, by, bw, 11, 5.5); ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.stroke();
-    text('แผนที่ © OpenStreetMap · OpenFreeMap', 16, by + 23, 10, { w: 600, fill: '#fff', edge: 3 });
+    text(`${data.map} © OpenStreetMap · OpenFreeMap`, 16, by + 23, 10, { w: 600, fill: '#fff', edge: 3 });
     if (W >= 350) text('☀️ เที่ยวไปตามตะวัน', W - 16, by + 23, 10, { w: 600, fill: '#fff', edge: 3, align: 'right' });
-    if (road > 0 && a.k !== 'outro') { const s = `🛣️ ${Math.round(road / 1000)} กม.`; ctx.font = `700 14px ${FONT}`; const w = ctx.measureText(s).width + 22; card(14, by - 42, w, 30, 13); text(s, 25, by - 26, 14); }
+    if (road > 0 && a.k !== 'outro') { const s = `🛣️ ${Math.round(road / 1000)} ${data.km}`; ctx.font = `700 14px ${FONT}`; const w = ctx.measureText(s).width + 22; card(14, by - 42, w, 30, 13); text(s, 25, by - 26, 14); }
     if (a.k === 'outro') { // the trip in numbers
       const n = data.stats.length, cy = by - 222 + 26 * (1 - smooth(clamp(u * 5, 0, 1))), w = Math.min(W - 28, 420), x0 = (W - w) / 2;
       ctx.globalAlpha = clamp(u * 5, 0, 1);

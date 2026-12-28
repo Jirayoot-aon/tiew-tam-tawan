@@ -238,11 +238,65 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (ro) updateCount(); else openList();
   }
 
+  /* ---------------- names of places in the chosen language (names.js finds them) ----------------
+     What is stored stays as it was typed or found; only what is shown changes. The poster and the film use the same choice. */
+  const LANG_KEY = 'poster-lang';
+  let namesJob = 0;
+  const kindOf = (x) => (hasPos(x) ? 'place' : 'near');
+  function tongue(p, want) { // the languages to choose from, and the one in use
+    if (!want) try { want = localStorage.getItem(LANG_KEY); } catch { /* blocked */ }
+    const cc = mainCC(p), there = [...new Set(p.places.map((x) => PlaceNames.langOf(x.cc || cc)))].filter((l) => l && l !== 'th' && l !== 'en');
+    const langs = [['th', 'ไทย'], ['en', 'English'], ...(there.length ? [['lo', (there.length === 1 && PlaceNames.label(there[0])) || 'ภาษาท้องถิ่น']] : [])];
+    return { langs, lang: langs.some(([l]) => l === want) ? want : 'th' };
+  }
+  function askNames(p, planned = false) { // every name with where it is: there are many places with the same name in the world
+    const { stops } = chain(p), cc = mainCC(p), ask = [], spot = (d) => stops.filter((s) => s.x && s.d <= d).at(-1) || stops.find((s) => s.x) || p.places.find(hasPos);
+    const add = (kind, name, q, c) => q && name && ask.push({ kind, name, lat: q.lat, lng: q.lng, cc: c || cc });
+    for (let d = planned ? 1 : 0; d <= nDays(p); d++) {
+      for (const x of placesOf(p, d)) { const q = hasPos(x) ? x : spot(d); add(kindOf(x), x.name, q, x.cc); add('city', x.city, q, x.cc); }
+      if (d) for (const b of staysOn(p, addDays(p.start, d - 1))) { const q = spot(d); add('stay', b.name, q, (q?.x || q)?.cc); }
+    }
+    return ask;
+  }
+  function freshNames() { // looks up what is not known yet, then draws again; asks nothing when nothing changed
+    const me = P, { lang } = tongue(me.plan), ask = askNames(me.plan), sig = JSON.stringify([lang, ask.map((a) => [a.kind, a.name, a.cc])]);
+    if (me.sig === sig) return me.named;
+    const my = ++namesJob, gone = () => P !== me || my !== namesJob;
+    Object.assign(me, { sig, naming: ask.length > 0 });
+    return me.named = PlaceNames.get(ask, lang, undefined, gone).catch((e) => { console.error(e); return null; }).then((N) => {
+      if (gone()) return;
+      Object.assign(me, { N, naming: false });
+      const a = document.activeElement;
+      if (!(box.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName))) render(); // never take the keyboard away
+    });
+  }
+  function nameOf(x, N = P?.N) {
+    if (N && (N !== P?.N || P.plan.places.includes(x))) return N.of(kindOf(x), x.name);
+    try { return PlaceNames.now({ ...x, kind: 'place' }, localStorage.getItem(LANG_KEY) || 'th'); } catch { return x.name; }
+  }
+  const cityOf = (x, N = P?.N) => (x.city ? (N ? N.of('city', x.city) : x.city) : '');
+  function subOf(x) { // the line below a name: its town in the same language, without parts nobody here can read
+    if (!x.sub || !P.N || tongue(P.plan).lang === 'lo') return x.sub || '';
+    return x.sub.split(' · ').map((s) => [...new Set(s.split(', ').map((q) => (q === x.city ? cityOf(x) : q)).filter(PlaceNames.readableOnly))].join(', ')).filter(Boolean).join(' · ') || cityOf(x);
+  }
+  function langRow() {
+    const { langs, lang } = tongue(P.plan);
+    return P.plan.places.length ? `<div class="pl-lang" role="group" aria-label="ภาษาของชื่อสถานที่"><span>${P.naming ? '⏳ กำลังแปล' : 'ชื่อสถานที่'}</span>${langs.map(([l, t]) => btn('lang', esc(t), l === lang ? 'on' : '', `data-l="${l}" aria-pressed="${l === lang}"`)).join('')}</div>` : '';
+  }
+  const wordsFor = (en) => ({ // the words around the names on the poster and in the film
+    date: (s, o = { day: 'numeric', month: 'short' }) => (en ? new Date(toUTC(s)).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' }) : fmt(s, o)),
+    unit: (s) => (en ? s.replace('ชม.', 'h').replace('นาที', 'min').replace('กม.', 'km').replace('ม.', 'm') : s),
+    port: (code) => (en ? `${code} Airport` : `สนามบิน${AIR[code].name}`),
+    home: en ? 'Home again 🏠' : 'ถึงบ้านแล้ว 🏠',
+    some: (k, w) => `${k} ${w}${k > 1 ? 's' : ''}`,
+  });
+
   /* ---------------- rendering ---------------- */
   const btn = (act, label, cls = 'chip', extra = '') => `<button class="${cls}" data-p="${act}" ${extra}>${label}</button>`;
   const cardHead = (ic, title, right = '') => `<div class="pl-h"><span class="pl-hic">${ic}</span><b>${title}</b><span class="pl-hr">${right}</span></div>`;
   function render(top = false) {
     if (!P) return;
+    freshNames();
     const { plan: p, trip, ro } = P, n = nDays(p);
     P.day = Math.min(Math.max(1, P.day), Math.max(1, n));
     el('.pl-top').innerHTML = `<button class="icon" data-p="close" aria-label="กลับ">‹</button>
@@ -326,7 +380,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
   function vOver() {
     const { plan: p, trip, ro } = P, n = nDays(p), miss = nightsMissing(p), tot = spent().reduce((s, x) => s + (x.thb || 0), 0);
-    const cities = [...new Set(p.places.map((x) => x.city).filter(Boolean))].slice(0, 12), ccs = [...new Set(p.places.map((x) => x.cc).filter(Boolean))];
+    const cities = [...new Set(p.places.map((x) => cityOf(x)).filter(Boolean))].slice(0, 12), ccs = [...new Set(p.places.map((x) => x.cc).filter(Boolean))];
     const planned = p.places.filter((x) => x.day).length, km = tripKm(p), buddy = ro ? '' : Game.partnerArt();
     const { own, extra } = stayCosts(p), books = [...p.books, ...extra];
     const cats = Object.entries(BOOK).map(([k, b]) => [k, b, books.filter((x) => x.type === k)]).filter(([, , l]) => l.length);
@@ -379,14 +433,14 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   const tripKm = (p) => Math.round(sumLegs(chain(p).legs).m / 1000);
   const badge = (txt, c) => `<span class="pl-num" style="--c:${c}">${txt}</span>`;
   function placeRow(x, num) {
-    return `<button class="pl-place" data-p="place" data-id="${esc(x.id)}">${num}<span class="pl-pt"><b>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(x.name)}${x.pinId ? ' ✅' : ''}</b>
-      <small>${esc(x.icon || '📍')} ${esc(x.sub || (hasPos(x) ? '' : 'ยังไม่มีตำแหน่ง'))}</small>${x.note ? `<em>📝 ${esc(x.note)}</em>` : ''}</span></button>`;
+    return `<button class="pl-place" data-p="place" data-id="${esc(x.id)}">${num}<span class="pl-pt"><b>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(nameOf(x))}${x.pinId ? ' ✅' : ''}</b>
+      <small>${esc(x.icon || '📍')} ${esc(subOf(x) || (hasPos(x) ? '' : 'ยังไม่มีตำแหน่ง'))}</small>${x.note ? `<em>📝 ${esc(x.note)}</em>` : ''}</span></button>`;
   }
   function camBtn(x) { // no photo yet: straight to the camera or the photo library; otherwise the first photo, which opens the place
     if (P.ro) return '';
     const s = P.shots.get(x.id);
-    return s ? `<button class="pl-cam" data-p="place" data-id="${esc(x.id)}" aria-label="ดูรูป ${s.n} รูปของ ${esc(x.name)}"><img src="${s.url}" alt=""><i>${s.n}</i></button>`
-      : `<button class="pl-cam" data-p="shoot" data-id="${esc(x.id)}" aria-label="เพิ่มรูปที่ ${esc(x.name)}">📷</button>`;
+    return s ? `<button class="pl-cam" data-p="place" data-id="${esc(x.id)}" aria-label="ดูรูป ${s.n} รูปของ ${esc(nameOf(x))}"><img src="${s.url}" alt=""><i>${s.n}</i></button>`
+      : `<button class="pl-cam" data-p="shoot" data-id="${esc(x.id)}" aria-label="เพิ่มรูปที่ ${esc(nameOf(x))}">📷</button>`;
   }
   const placeLine = (x, num) => `<div class="pl-row">${placeRow(x, num)}${camBtn(x)}</div>`;
   function autoRow() {
@@ -497,7 +551,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         const b = g.b.b, len = flightLen(b);
         return `<span class="pl-lg">✈️ ${[[b.name, b.no].filter(Boolean).map(esc).join(' '), b.dep && b.arr ? `${esc(b.dep)} → ${esc(b.arr)}` : '', len ? fmtMin(len) : ''].filter(Boolean).join(' · ') || 'บิน'}</span>`;
       };
-      const row = (num, x) => `<button class="pl-stop" data-p="place" data-id="${esc(x.id)}">${num}<span>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(x.name)}${x.pinId ? ' ✅' : ''}${P.shots.has(x.id) ? ` <small>📷 ${P.shots.get(x.id).n}</small>` : ''}</span></button>`;
+      const row = (num, x) => `<button class="pl-stop" data-p="place" data-id="${esc(x.id)}">${num}<span>${x.time ? `<i class="pl-time">${esc(x.time)}</i> ` : ''}${esc(nameOf(x))}${x.pinId ? ' ✅' : ''}${P.shots.has(x.id) ? ` <small>📷 ${P.shots.get(x.id).n}</small>` : ''}</span></button>`;
       return `<section class="pl-sum" data-day="${d}" style="--c:${dayColor(d)}"><button class="pl-sumh" data-p="focus" data-d="${d}"><b>วันที่ ${d} · ${fmtW(date)}</b><small>${t.m ? `🛣️ ${fmtDist(t.m)} · ${fmtS(t.s)}` : ''}</small></button>
         ${ev.map((e) => `<div class="pl-stop"><span>${e.ic} ${e.t ? `<b>${esc(e.t)}</b> ` : ''}${esc(e.txt)}</span></div>`).join('')}
         ${mine.map((s) => legRow(s.leg) + (s.x ? row(badge(s.no, dayColor(d)), s.x) : `<div class="pl-stop">${badge('✈️', '#fff')}<span>สนามบิน${esc(AIR[s.air].name)} (${esc(s.air)})</span></div>`)).join('')}
@@ -514,10 +568,10 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   function vPlaces() {
     const { plan: p, ro } = P, saved = placesOf(p, 0), n = nDays(p);
     P.pview ||= p.places.some((x) => x.day) && n ? 'sum' : 'list';
-    if (P.pview === 'sum' && n) return viewSeg() + vSum();
+    if (P.pview === 'sum' && n) return viewSeg() + langRow() + vSum();
     const no = new Map(chain(p).stops.filter((s) => s.x).map((s) => [s.x, s.no])); // same numbers as on the map
     const days = Array.from({ length: n }, (_, i) => i + 1).filter((d) => placesOf(p, d).length);
-    return `${n ? viewSeg() : ''}${ro ? '' : btn('add', '🔎 หาที่อยากไป แล้วเก็บไว้', 'primary pl-wide', 'data-day="0"')}
+    return `${n ? viewSeg() : ''}${langRow()}${ro ? '' : btn('add', '🔎 หาที่อยากไป แล้วเก็บไว้', 'primary pl-wide', 'data-day="0"')}
       <div class="pl-sec">⭐ ที่เก็บไว้ ยังไม่ลงวัน <i class="tag">${saved.length}</i></div>
       ${saved.map((x) => placeLine(x, badge('★', dayColor(0)))).join('') || `<p class="muted">${p.places.length ? 'ลงแผนครบทุกที่แล้ว 🎉' : 'ยังไม่มี ลองค้นชื่อที่เที่ยวหรือร้านที่อยากไป'}</p>`}
       ${days.map((d) => `<div class="pl-sec">${badge(d, dayColor(d))} วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}</div>${placesOf(p, d).map((x) => placeLine(x, badge(no.get(x) || '–', dayColor(d)))).join('')}`).join('')}`;
@@ -555,7 +609,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     }).join('');
     const sleep = staysOn(p, date);
     const ll = (x) => `${x.lat},${x.lng}`, mid = pos.slice(1, -1).slice(0, 9);
-    return `<div class="pl-days">${chips}</div>
+    return `<div class="pl-days">${chips}</div>${langRow()}
       ${chain(p).stops.length ? btn('play', '▶ เล่นทริป', 'primary pl-wide pl-playw') : ''}
       <div class="pl-sec">${fmt(date, { weekday: 'long', day: 'numeric', month: 'long' })}${pos.length > 1 ? ` <i class="tag">≈ ${fmtDist(dayM(list))}</i>` : ''}</div>
       ${events(p, date).map((e) => `<button class="pl-ev" data-p="book" data-id="${esc(e.id)}">${e.ic} ${e.t ? `<b>${esc(e.t)}</b> ` : ''}${esc(e.txt)}</button>`).join('')}
@@ -652,7 +706,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     map.addImage('plan-arrow', g.getImageData(0, 0, 32, 32), { pixelRatio: 2 });
   }
   function drawMap() {
-    if (!mapReady) return;
+    if (!mapReady || Film.state) return; // the film has the map to itself; closing it draws this again
     const { plan: p, tab, day } = P, one = tab === 'days';
     const key = `${tab}|${one ? day : ''}|${JSON.stringify(p.places.map((x) => [x.id, x.lat, x.lng, x.day, x.time]))}|${p.start}|${p.end}|${p.books.map((b) => [b.from, b.to, b.date, b.date2, b.dep, b.arr]).join()}`;
     if (key === mapKey) return;
@@ -715,7 +769,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     try { go(pad); } catch { try { go(20); } catch { /* MapLibre throws when the padding leaves no room */ } }
   }
   /* ---- the trip as a little film (film.js draws and records it) ---- */
-  function filmLegs(p, day = 0) { // the whole trip, or one day: from where the day before ended to its own last stop
+  function filmLegs(p, day = 0, W = wordsFor(false)) { // the whole trip, or one day: from where the day before ended to its own last stop
     const { stops, legs } = chain(p), n = nDays(p), out = [], roads = new Map();
     let k = 0;
     if (day) for (const s of stops) if (s.x) s.no = s.d === day ? ++k : 0; // a day on its own counts from 1
@@ -734,10 +788,10 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         from = Math.min(to, pts.length - 2);
       });
     }
-    const label = (s) => ({ no: s.x ? s.no : 0, name: s.x ? s.x.name : s.air ? `สนามบิน${AIR[s.air].name}` : '' });
+    const label = (s) => ({ no: s.x ? s.no : 0, name: s.x ? nameOf(s.x) : s.air ? W.port(s.air) : '' });
     const fly = (a, b, d, to) => ({ k: 'air', d, pts: arc(a, b), m: 0, ...to });
     for (const g of legs) {
-      const start = g.k === 'air' ? { no: 0, name: `สนามบิน${AIR[g.b.b.from].name}` } : label(g.a);
+      const start = g.k === 'air' ? { no: 0, name: W.port(g.b.b.from) } : label(g.a);
       if (g.k !== 'road') out.push(fly(g.a, g.b, g.d, { ...label(g.b), start }));
       else out.push({ k: g.foot ? 'foot' : 'car', d: g.d, m: hop(g.a, g.b).m, pts: roads.get(g) || [[g.a.lng, g.a.lat], [g.b.lng, g.b.lat]], ...label(g.b), start });
     }
@@ -745,7 +799,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const first = stops[0], last = stops.at(-1), far = (a, b) => distM(a.lat, a.lng, b.lat, b.lng) > 7e5, home = legs[0]?.k === 'air' ? legs[0].a : AIR.BKK;
     let from = label(first);
     if (legs[0]?.k !== 'air' && far(home, first)) { out.unshift(fly(home, first, first.d, from)); from = { no: 0, name: '' }; }
-    if (far(home, last) && out.length) out.push(fly(last, home, n, { no: 0, name: 'ถึงบ้านแล้ว 🏠', start: label(last) }));
+    if (far(home, last) && out.length) out.push(fly(last, home, n, { no: 0, name: W.home, start: label(last) }));
     const mine = day ? out.filter((l) => l.d === day) : out, s = day ? stops.find((q) => q.d === day) : first;
     if (mine.length) return { legs: mine, from: (day && mine[0].start) || from }; // no start: the assumed flight from home
     return { legs: [], from: s && label(s), spot: s && { c: [s.lng, s.lat], d: s.d } }; // nowhere to drive to: just show the place
@@ -775,14 +829,18 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       if (all && (day || !runs.every((r) => view?.runs.some((q) => q.key === r.key)))) loadRoads(runs); // this day first, and the ways between days the day view never asks for
       while (left() && !gone() && Date.now() - t0 < 30000) { say(`กำลังหาเส้นทางถนน ${all - left()}/${all}`, 1 - left() / all); await new Promise((r) => setTimeout(r, 250)); }
       if (gone()) return null;
-      const f = filmLegs(p, day), km = f.legs.reduce((s, l) => s + l.m, 0) / 1000, air = f.legs.filter((l) => l.k === 'air').length, been = p.places.filter((x) => (day ? x.day === day : x.day)).length;
+      say('กำลังแปลชื่อสถานที่...', .9);
+      await Promise.race([freshNames(), new Promise((r) => setTimeout(r, 15000))]);
+      if (gone()) return null;
+      const en = tongue(p).lang === 'en', W = wordsFor(en), long = { day: 'numeric', month: 'short', year: 'numeric' }, dayW = { weekday: 'short', day: 'numeric', month: 'short' };
+      const f = filmLegs(p, day, W), km = f.legs.reduce((s, l) => s + l.m, 0) / 1000, air = f.legs.filter((l) => l.k === 'air').length, been = p.places.filter((x) => (day ? x.day === day : x.day)).length;
       clearMap();
       return {
         ...f, name: trip.name, oneDay: !!day || n === 1, file: `trip-${p.start}${day ? `-day${String(day).padStart(2, '0')}` : ''}`,
-        sub: day ? `วันที่ ${day} · ${fmt(date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}` : `${n > 1 ? `${fmt(p.start)} – ` : ''}${fmt(p.end, { day: 'numeric', month: 'short', year: 'numeric' })}`,
+        sub: day ? `${en ? 'Day' : 'วันที่'} ${day} · ${W.date(date, { weekday: 'short', ...long })}` : `${n > 1 ? `${W.date(p.start)} – ` : ''}${W.date(p.end, long)}`, km: en ? 'km' : 'กม.', map: en ? 'Map' : 'แผนที่',
         next: next ? { label: `วันที่ ${next} ▶`, go: () => playTrip(next) } : null,
-        days: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, { label: `วันที่ ${i + 1} · ${fmtW(addDays(p.start, i))}`, c: dayColor(i + 1) }])),
-        stats: [day ? ['🗓️', `วันที่ ${day}`, fmt(date)] : ['🗓️', String(n), 'วัน'], ...(km >= .1 ? [['🛣️', km < 10 ? km.toFixed(1) : String(Math.round(km)), 'กม.']] : []), ...(been ? [['📍', String(been), 'ที่']] : []), ...(air ? [['✈️', String(air), 'เที่ยวบิน']] : [])],
+        days: Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, { label: `${en ? 'Day' : 'วันที่'} ${i + 1} · ${W.date(addDays(p.start, i), dayW)}`, c: dayColor(i + 1) }])),
+        stats: [day ? ['🗓️', `${en ? 'Day' : 'วันที่'} ${day}`, W.date(date)] : ['🗓️', String(n), en ? 'days' : 'วัน'], ...(km >= .1 ? [['🛣️', km < 10 ? km.toFixed(1) : String(Math.round(km)), en ? 'km' : 'กม.']] : []), ...(been ? [['📍', String(been), en ? 'places' : 'ที่']] : []), ...(air ? [['✈️', String(air), en ? 'flights' : 'เที่ยวบิน']] : [])],
       };
     }, () => { if (P) { clearMap(); drawMap(); } });
   }
@@ -795,42 +853,32 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       if (all && !runs.every((r) => view?.runs.some((q) => q.key === r.key))) loadRoads(runs);
       while (left() && !gone() && Date.now() - t0 < 30000) { say(`กำลังหาเส้นทางถนน ${all - left()}/${all}`, .1 * (1 - left() / all)); await new Promise((r) => setTimeout(r, 250)); }
       if (gone()) return null;
-      const { stops, legs } = chain(p), cc = mainCC(p), there = [...new Set(p.places.filter((x) => x.day).map((x) => PlaceNames.langOf(x.cc || cc)))].filter((l) => l && l !== 'th' && l !== 'en');
-      const langs = [['th', 'ไทย'], ['en', 'English'], ...(there.length ? [['lo', (there.length === 1 && PlaceNames.label(there[0])) || 'ภาษาท้องถิ่น']] : [])], lang = langs.some(([l]) => l === want) ? want : 'th', en = lang === 'en';
-      // every name on the picture, with where it is: there are many places with the same name in the world
-      const ask = [], kind = (x) => (hasPos(x) ? 'place' : 'near'), spot = (d) => stops.filter((s) => s.x && s.d <= d).at(-1) || stops.find((s) => s.x), beds = (d) => staysOn(p, addDays(p.start, d - 1)).filter((b) => b.name);
-      for (const d of days) {
-        const add = (k, name, q, c) => q && name && ask.push({ kind: k, name, lat: q.lat, lng: q.lng, cc: c || cc });
-        for (const x of placesOf(p, d)) { const q = hasPos(x) ? x : spot(d); add(kind(x), x.name, q, x.cc); add('city', x.city, q, x.cc); }
-        for (const b of beds(d)) add('stay', b.name, spot(d), spot(d)?.x.cc);
-      }
+      const { stops, legs } = chain(p), { langs, lang } = tongue(p, want), en = lang === 'en', beds = (d) => staysOn(p, addDays(p.start, d - 1)).filter((b) => b.name);
       say('กำลังดูชื่อสถานที่...', .08);
       let N = { of: (k, name) => name, miss: 0 };
-      try { N = await PlaceNames.get(ask, lang, (k) => say('กำลังแปลชื่อสถานที่...', k), gone); } catch (e) { console.error(e); /* as written in the plan */ }
+      try { N = await PlaceNames.get(askNames(p, true), lang, (k) => say('กำลังแปลชื่อสถานที่...', k), gone); } catch (e) { console.error(e); /* as written in the plan */ }
       if (gone() || !N) return null;
-      const nameOf = (x) => N.of(kind(x), x.name), cityOf = (x) => (x.city ? N.of('city', x.city) : '');
-      const date = (s, o = { day: 'numeric', month: 'short' }) => (en ? new Date(toUTC(s)).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' }) : fmt(s, o)), unit = (s) => (en ? s.replace('ชม.', 'h').replace('นาที', 'min').replace('กม.', 'km').replace('ม.', 'm') : s);
-      const uniq = (l) => l.filter((x, i) => x && x !== l[i - 1]), km = (m) => unit(m >= 1e5 ? `${Math.round(m / 1000).toLocaleString('en-US')} กม.` : m ? fmtDist(m) : ''), tot = sumLegs(legs), towns = uniq(days.flatMap((d) => placesOf(p, d).map(cityOf)));
-      const some = (k, w) => `${k} ${w}${k > 1 ? 's' : ''}`, port = (code) => (en ? `${code} Airport` : `สนามบิน${AIR[code].name}`);
+      const named = (x) => nameOf(x, N), cityIn = (x) => cityOf(x, N), { date, unit, port, some } = wordsFor(en);
+      const uniq = (l) => l.filter((x, i) => x && x !== l[i - 1]), km = (m) => unit(m >= 1e5 ? `${Math.round(m / 1000).toLocaleString('en-US')} กม.` : m ? fmtDist(m) : ''), tot = sumLegs(legs), towns = uniq(days.flatMap((d) => placesOf(p, d).map(cityIn)));
       return {
         lang, langs, miss: N.miss,
         name: trip.name, sub: en ? some(n, 'day') + (n > 1 ? ` ${some(n - 1, 'night')}` : '') : n > 1 ? `${n} วัน ${n - 1} คืน` : '1 วัน', dates: `${n > 1 ? `${date(p.start)} – ` : ''}${date(p.end, { day: 'numeric', month: 'short', year: 'numeric' })}`, file: `plan-${p.start}${{ en: '-en', lo: '-local' }[lang] || ''}`,
         cities: towns.length > 10 ? [...new Set(towns)] : towns, total: tot.m ? { km: km(tot.m), time: unit(fmtS(tot.s)) } : null,
         legs: filmLegs(p).legs,
-        stops: stops.map((s) => ({ c: [s.lng, s.lat], d: s.d, air: !!s.air, no: s.x ? s.no : 0, name: s.x ? nameOf(s.x) : port(s.air), city: s.x && cityOf(s.x), raw: s.x?.name, rawCity: s.x?.city, cc: s.x?.cc, icon: s.x?.icon,
+        stops: stops.map((s) => ({ c: [s.lng, s.lat], d: s.d, air: !!s.air, no: s.x ? s.no : 0, name: s.x ? named(s.x) : port(s.air), city: s.x && cityIn(s.x), raw: s.x?.name, rawCity: s.x?.city, cc: s.x?.cc, icon: s.x?.icon,
           own: s.x && !ro ? async () => (await photosOf(shotKey(s.x)))[0]?.thumb : null })),
         days: days.map((d) => {
           const on = addDays(p.start, d - 1), t = sumLegs(legs.filter((g) => g.d === d)), items = [], at = stops.filter((s) => s.d === d);
           at.forEach((s, i) => {
-            if (s.x) items.push({ no: s.no, t: nameOf(s.x) });
+            if (s.x) items.push({ no: s.no, t: named(s.x) });
             else if (s.b) items.push({ ic: '✈️', t: `${s.b.from} → ${s.b.to}${s.b.dep && s.b.arr ? ` ${s.b.dep}–${s.b.arr}` : ''}` });
             else if (!at[i + 1]?.b) items.push({ ic: '✈️', t: en ? `Fly from ${port(s.air)}` : `ออกจาก${port(s.air)}` }); // lands on another day
           });
-          for (const x of placesOf(p, d)) if (!hasPos(x)) items.push({ t: nameOf(x) });
-          return { d, c: dayColor(d), date: date(on, { weekday: 'short', day: 'numeric', month: 'short' }), title: uniq(placesOf(p, d).map(cityOf)).slice(0, 4).join(' → '), items, stay: [...new Set(beds(d).map((b) => N.of('stay', b.name)))].join(' / '), km: km(t.m), time: t.m ? unit(fmtS(t.s)) : '', kmTxt: km(t.m) };
+          for (const x of placesOf(p, d)) if (!hasPos(x)) items.push({ t: named(x) });
+          return { d, c: dayColor(d), date: date(on, { weekday: 'short', day: 'numeric', month: 'short' }), title: uniq(placesOf(p, d).map(cityIn)).slice(0, 4).join(' → '), items, stay: [...new Set(beds(d).map((b) => N.of('stay', b.name)))].join(' / '), km: km(t.m), time: t.m ? unit(fmtS(t.s)) : '', kmTxt: km(t.m) };
         }),
       };
-    });
+    }, () => render()); // the language may have been changed there
   }
   /* ---------------- dialogs ---------------- */
   let onSubmit = null;
@@ -923,8 +971,8 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     if (!x) return;
     const links = hasPos(x) ? `<a class="chip" target="_blank" rel="noopener" href="${gmapsReview(x.name, x.city)}">⭐ รีวิวใน Google Maps</a><a class="chip" target="_blank" rel="noopener" href="${gmapsDir(x.lat, x.lng, 'transit')}">🧭 ไปยังไง</a>`
       : `<a class="chip" target="_blank" rel="noopener" href="${gmapsReview(x.name, x.city)}">🔎 หาใน Google Maps</a>`;
-    if (P.ro) return modal(`${esc(x.icon || '📍')} ${esc(x.name)}`, `<p class="muted">${esc(x.sub || '')}</p>${x.note ? `<p>📝 ${esc(x.note)}</p>` : ''}<div class="row">${links}</div>`);
-    modal(`${esc(x.icon || '📍')} แก้ไขที่นี่`, `<div class="photos pl-shots" data-id="${esc(x.id)}"></div>${F('ชื่อ', inp('name', x.name, 'maxlength="120"'))}
+    if (P.ro) return modal(`${esc(x.icon || '📍')} ${esc(nameOf(x))}`, `<p class="muted">${esc(subOf(x))}</p>${x.note ? `<p>📝 ${esc(x.note)}</p>` : ''}<div class="row">${links}</div>`);
+    modal(`${esc(x.icon || '📍')} แก้ไขที่นี่`, `<div class="photos pl-shots" data-id="${esc(x.id)}"></div>${F('ชื่อ', inp('name', x.name, 'maxlength="120"'))}${nameOf(x) === x.name ? '' : `<p class="note">ในแผนแสดงเป็น “${esc(nameOf(x))}”</p>`}
       <div class="pl-2">${F('ไปวันไหน', daySel(x.day, '⭐ เก็บไว้ก่อน'))}${F('กี่โมง', inp('time', x.time, 'type="time"'))}</div>
       ${F('โน้ต', inp('note', x.note, 'maxlength="300" placeholder="เช่น จองคิวก่อน, ปิดวันจันทร์"'))}
       <div class="row">${links}</div>
@@ -1078,7 +1126,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   function hideArrived() { card.classList.add('hidden'); cardFor = null; clearTimeout(cardTimer); }
   function showArrived(tripId, x, put) { // put: the day it was given just now
     cardFor = { tripId, placeId: x.id, put };
-    card.innerHTML = `<button class="icon" data-ar="close" aria-label="ปิด">✕</button><b>🎉 ถึง ${esc(x.name)} แล้ว</b><p>${put ? `ปักหมุดและใส่ในวันที่ ${put} ให้แล้ว` : 'ปักหมุดให้แล้ว'} เก็บรูปไว้เลยไหม</p>
+    card.innerHTML = `<button class="icon" data-ar="close" aria-label="ปิด">✕</button><b>🎉 ถึง ${esc(nameOf(x))} แล้ว</b><p>${put ? `ปักหมุดและใส่ในวันที่ ${put} ให้แล้ว` : 'ปักหมุดให้แล้ว'} เก็บรูปไว้เลยไหม</p>
       <div class="row"><button class="primary" data-ar="shoot">📷 เพิ่มรูป</button><button class="ghost" data-ar="open">📍 เปิดหมุด</button><button class="ghost" data-ar="undo">ยังไม่ถึง</button></div>`;
     card.classList.remove('hidden');
     clearTimeout(cardTimer);
@@ -1218,7 +1266,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const t = await tripOf(turn.tripId), p = t?.plan, x = placeIn(t, turn.id);
     if (!x) return hideTurn();
     const l = placesOf(p, x.day), me = l.indexOf(x), rest = l.filter((q) => q !== x), c = dayColor(x.day);
-    const line = (q, no) => `<div class="tn-row ${q === x ? 'me' : ''}">${badge(no, c)}<span>${q.time ? `<i class="pl-time">${esc(q.time)}</i> ` : ''}${esc(q.name)}${q.pinId ? ' ✅' : ''}</span></div>`;
+    const line = (q, no) => `<div class="tn-row ${q === x ? 'me' : ''}">${badge(no, c)}<span>${q.time ? `<i class="pl-time">${esc(q.time)}</i> ` : ''}${esc(nameOf(q))}${q.pinId ? ' ✅' : ''}</span></div>`;
     let k = 0, list = '';
     for (let i = 0; i <= rest.length; i++) {
       list += i === me ? line(x, k + 1) : `<button type="button" class="tn-slot" data-tn="at" data-i="${i}">＋ ย้ายมาตรงนี้ เป็นลำดับที่ ${k + 1}</button>`;
@@ -1227,7 +1275,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     }
     const near = turn.near.map((id) => placeIn(t, id)).filter((q) => q && !q.pinId);
     turnEl.firstChild.innerHTML = `<div class="pl-dh"><b>${turn.fresh ? '🗓️ ใส่ในแผนให้แล้ว' : '🗓️ ลำดับในแผน'}</b><button type="button" class="icon" data-tn="close" aria-label="ปิด">✕</button></div>
-      ${near.length ? `<div class="tn-near"><b>หรือที่นี่คือที่ในแผนอยู่แล้ว?</b>${near.map((q) => `<button type="button" class="chip" data-tn="is" data-id="${esc(q.id)}">✅ ใช่ คือ ${esc(q.name)}</button>`).join('')}</div>` : ''}
+      ${near.length ? `<div class="tn-near"><b>หรือที่นี่คือที่ในแผนอยู่แล้ว?</b>${near.map((q) => `<button type="button" class="chip" data-tn="is" data-id="${esc(q.id)}">✅ ใช่ คือ ${esc(nameOf(q))}</button>`).join('')}</div>` : ''}
       ${F('ไปวันไหน', daySel(x.day, '', p))}
       <p class="muted">${rest.length ? 'อยากให้อยู่ลำดับไหน แตะช่อง ＋ ตรงนั้นได้เลย' : 'วันนี้ในแผนมีที่นี่ที่เดียว'}</p>
       ${list}
@@ -1443,7 +1491,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
 
   /* ---------------- events ---------------- */
-  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge', 'pview', 'focus', 'low', 'play', 'film', 'poster'];
+  const READ_ONLY_OK = ['close', 'tab', 'day', 'bcat', 'by', 'place', 'grab', 'mclose', 'copy', 'merge', 'pview', 'focus', 'low', 'play', 'film', 'poster', 'lang'];
   const drop = (list, id) => { const i = list.findIndex((x) => x.id === id); if (i >= 0) list.splice(i, 1); };
   const ACT = { // return true → save and redraw
     close, copy: copyTrip, merge: mergeDlg, share: shareDlg, edit: editTrip, mclose: closeModal,
@@ -1452,6 +1500,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     play: askPlay,
     film: (d) => { closeModal(); playTrip(+d.d); },
     poster: savePoster,
+    lang: (d) => { try { localStorage.setItem(LANG_KEY, d.l); } catch { /* blocked */ } render(); },
     pview: (d) => { P.pview = d.k; P.focus = 0; render(true); focusMap(); },
     focus: (d) => {
       P.focus = +d.d === P.focus ? 0 : +d.d;

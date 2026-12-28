@@ -132,6 +132,8 @@ const PlaceNames = (() => {
     for (const x of list) { const q = x.kind === 'city' && kOf(x).q; if (q) out.set(`city|${x.name}`, town.get(q).s); }
     return { of: (kind, name) => out.get(`${kind}|${name}`) || name, miss: lang === 'lo' ? 0 : list.filter((x) => !readable(x, kOf(x), lang)).length };
   }
+  const now = (x, lang) => (x.name && Number.isFinite(x.lat) ? pick(x, known[keyOf(x)] || {}, lang) : x.name); // at once, from what was found before
+  const readableOnly = (s) => !OTHER.test(s || '');
   const label = (lang) => { try { return new Intl.DisplayNames([lang], { type: 'language' }).of(lang); } catch { return ''; } };
-  return { get, langOf, label };
+  return { get, now, langOf, label, readableOnly };
 })();

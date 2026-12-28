@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 32;
+const APP_VER = 33;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -263,7 +263,7 @@ const Nav = (() => {
   const n = document.createElement('div');
   n.id = 'news';
   n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
-    <ul><li>🈯 รูปแผนทริปเลือกภาษาชื่อสถานที่ได้แล้ว ไทย อังกฤษ หรือภาษาของประเทศนั้น</li><li>🖼️ เซฟแผนทั้งทริปเป็นรูปโปสเตอร์ได้ อยู่ใน 🚗 เส้นทาง</li><li>🗓️ ปักหมุดที่ที่ไม่อยู่ในแผน จะเข้าแผนวันนั้นให้เอง เลือกลำดับได้</li><li>▶ เล่นทริป เลือกได้ว่าจะเล่นทั้งทริปหรือทีละวัน แล้วเซฟคลิปแยกวันได้</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
+    <ul><li>🈯 เลือกภาษาชื่อสถานที่ได้แล้ว ทั้งในแผน คลิป และรูป (ไทย อังกฤษ หรือภาษาของประเทศนั้น)</li><li>🖼️ เซฟแผนทั้งทริปเป็นรูปโปสเตอร์ได้ อยู่ใน 🚗 เส้นทาง</li><li>🗓️ ปักหมุดที่ที่ไม่อยู่ในแผน จะเข้าแผนวันนั้นให้เอง เลือกลำดับได้</li><li>▶ เล่นทริป เลือกได้ว่าจะเล่นทั้งทริปหรือทีละวัน แล้วเซฟคลิปแยกวันได้</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
     <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');

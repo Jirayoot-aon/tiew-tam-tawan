@@ -194,6 +194,9 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 #poster.big .ps-view img { max-width: none; max-height: none; width: max(1500px, 170vw); cursor: zoom-out; }
 .ps-foot { padding: 10px 12px calc(14px + var(--safe-b)); display: grid; gap: 10px; }
 .ps-foot > .primary { font-size: 17px; width: 100%; max-width: 480px; justify-self: center; }
+.ps-lang { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; color: #fff; font-size: 13px; }
+.ps-lang button { min-height: 38px; padding: 4px 15px; font-size: 14px; font-weight: 700; color: var(--ink); background: #fff; border: 2.5px solid var(--ink); border-radius: 19px; }
+.ps-lang button.on { background: #ffd84d; }
 .ps-tip { margin: 0; color: #fff; font-size: 13px; text-align: center; }
 .ps-pics { display: flex; gap: 9px; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: none; }
 .ps-pics::-webkit-scrollbar { display: none; }
@@ -206,7 +209,8 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .ps-pics button:not(.on)::after { content: "✕"; position: absolute; left: 0; right: 0; top: 14px; font-size: 22px; font-weight: 700; }
 @media (max-height: 480px) { /* phone on its side */
   .ps-foot { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 6px 12px calc(8px + var(--safe-b)); align-items: center; }
-  .ps-tip { grid-column: 1 / -1; }
+  .ps-lang, .ps-tip { grid-column: 1 / -1; }
+  .ps-lang button { min-height: 32px; padding: 1px 13px; }
   .ps-tip br, .ps-pics button > small { display: none; }
   .ps-pics { padding-bottom: 2px; }
   .ps-foot > .primary { width: auto; grid-column: 2; padding-left: 26px; padding-right: 26px; }

@@ -745,7 +745,7 @@ const COPY_HOW = 'ใน Google Maps แตะร้าน → เลื่อ�
 
 async function photonSearch(q) {
   const c = map.getCenter();
-  const j = await fetchJSON(`https://photon.komoot.io/api/?${new URLSearchParams({ q, limit: 8, lat: c.lat.toFixed(3), lon: c.lng.toFixed(3) })}`, undefined, 8000);
+  const j = await fetchJSON(`https://photon.komoot.io/api/?${new URLSearchParams({ q, limit: 8, lang: 'en', lat: c.lat.toFixed(3), lon: c.lng.toFixed(3) })}`, undefined, 8000); // without lang a phone set to Thai gets names in Japanese
   return (j.features || []).map((f) => {
     const p = f.properties, [lng, lat] = f.geometry.coordinates;
     const where = [p.district || p.locality, p.city || p.county, p.state, p.country].filter(Boolean);

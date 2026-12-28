@@ -4,7 +4,11 @@
 'use strict';
 const Poster = (() => {
   const INK = '#2b2140', PAPER = '#fffaf0', FONT = "'Mali', sans-serif", M = 24; // M: margin around everything
-  const CREDIT = 'แผนที่ © OpenStreetMap contributors · OpenFreeMap · ความสูง: Mapzen Terrain Tiles';
+  const WORDS = {
+    th: { day: (n) => `วันที่ ${n}`, none: 'ยังว่างอยู่', more: (n) => `+ อีก ${n} ที่`, stay: 'พัก', dist: 'ระยะทาง', about: 'โดยประมาณ', all: 'รวม', km: 'กม.', m: 'ม.', map: 'แผนที่', high: 'ความสูง', pic: 'รูป' },
+    en: { day: (n) => `Day ${n}`, none: 'Nothing planned yet', more: (n) => `+ ${n} more`, stay: 'Stay:', dist: 'Distance', about: 'approximate', all: 'Total', km: 'km', m: 'm', map: 'Map', high: 'Elevation', pic: 'Photos' },
+  };
+  let T = WORDS.th; // the words of the poster itself; place names in the country's own language go with Thai words
   const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'; // open data, no key: for the shaded mountains
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const root = document.createElement('div');
@@ -12,7 +16,7 @@ const Poster = (() => {
   root.className = 'hidden';
   root.innerHTML = `<div class="ps-top"><b>🖼️ แผนทริปเป็นรูป</b><button class="icon" data-s="close" aria-label="ปิด">✕</button></div>
     <div class="ps-view"><img alt="แผนทริปทั้งหมดในรูปเดียว"></div>
-    <div class="ps-foot"><p class="ps-tip"></p><div class="ps-pics"></div><button class="primary" data-s="save">💾 เซฟรูป</button></div>
+    <div class="ps-foot"><div class="ps-lang" role="group" aria-label="ภาษาของชื่อสถานที่"></div><p class="ps-tip"></p><div class="ps-pics"></div><button class="primary" data-s="save">💾 เซฟรูป</button></div>
     <div class="fm-wait"><div class="fm-plane">🖼️</div><b></b><i><i></i></i></div>`;
   document.body.appendChild(root);
   const $s = (s) => root.querySelector(s), cv = document.createElement('canvas'), g = cv.getContext('2d');
@@ -142,14 +146,14 @@ const Poster = (() => {
     for (const { d, c: cc, y: dy2, h: dh } of c.at) {
       const cx = L + cc * (COL + GAP), cy = c.top + dy2, pad = 14 * k, in0 = cx + pad, iw = COL - 2 * pad;
       rr(cx, cy, COL, dh, 20 * k); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 3.5; g.strokeStyle = d.c; g.stroke();
-      const lab = `วันที่ ${d.d}`, pw = wide(lab, 24 * k) + 28 * k, ph = 44 * k, py = cy + 11 * k;
+      const lab = T.day(d.d), pw = wide(lab, 24 * k) + 28 * k, ph = 44 * k, py = cy + 11 * k;
       box(in0, py, pw, ph, 14 * k, d.c, 3, 0); text(lab, in0 + 14 * k, py + ph / 2 + 5 * k, 24 * k, { fill: '#fff', edge: 4.5 * k });
       const x2 = in0 + pw + 12 * k, km = d.kmTxt && !o.strip.days ? d.kmTxt : '', kw = km ? text(km, in0 + iw, py + ph / 2 + k, 21 * k, { w: 600, align: 'right', fill: '#6b6480' }) + 12 * k : 0;
       const date = text(d.date, x2, py + ph / 2 + k, 22 * k, { w: 600, fill: '#6b6480', max: iw - pw - 12 * k - kw });
       if (d.title) { const tw = Math.max(40, iw - pw - 24 * k - date - kw); text(d.title, x2 + date + 12 * k, py + ph / 2 + k, snug(d.title, 25 * k, tw), { max: tw }); }
       let ry = py + ph + 8 * k + (ROW * k) / 2;
       const list = d.items.slice(0, c.most), more = d.items.length - list.length;
-      if (!list.length) text('ยังว่างอยู่', in0 + 6 * k, ry, 22 * k, { w: 600, fill: '#9a93ad' });
+      if (!list.length) text(T.none, in0 + 6 * k, ry, 22 * k, { w: 600, fill: '#9a93ad' });
       for (const it of list) {
         const bx = in0 + 16 * k;
         if (it.no) {
@@ -160,9 +164,9 @@ const Poster = (() => {
         text(it.t, in0 + 40 * k, ry + k, 24 * k, { w: 600, max: iw - 42 * k });
         ry += ROW * k;
       }
-      if (more > 0) { text(`+ อีก ${more} ที่`, in0 + 40 * k, ry, 22 * k, { w: 600, fill: '#9a93ad' }); ry += ROW * k; }
+      if (more > 0) { text(T.more(more), in0 + 40 * k, ry, 22 * k, { w: 600, fill: '#9a93ad' }); ry += ROW * k; }
       if (!list.length) ry += ROW * k;
-      if (d.stay) { text('🛏️', in0 + 16 * k, ry, 21 * k, { align: 'center' }); text(`พัก ${d.stay}`, in0 + 40 * k, ry + k, 22 * k, { fill: '#6a4fd0', max: iw - 42 * k }); }
+      if (d.stay) { text('🛏️', in0 + 16 * k, ry, 21 * k, { align: 'center' }); text(`${T.stay} ${d.stay}`, in0 + 40 * k, ry + k, 22 * k, { fill: '#6a4fd0', max: iw - 42 * k }); }
     }
     text('☀️ เที่ยวไปตามตะวัน บุกบั่นไปตามลม', L, y + h - 30, 21, { w: 600, fill: '#9a93ad' });
   }
@@ -237,10 +241,10 @@ const Poster = (() => {
       p.drawImage(m.getCanvas(), 0, 0, W, H);
       const src = Object.keys(m.getStyle().sources).find((k) => k !== 'dem'), seen = new Set();
       for (const f of m.querySourceFeatures(src, { sourceLayer: 'place' })) {
-        const q = f.properties, name = q['name:th'] || q['name:en'] || q.name_en || q['name:latin'] || q.name, rank = { city: 0, town: 20 }[q.class];
-        if (rank === undefined || !name || f.geometry.type !== 'Point' || seen.has(name)) continue;
-        seen.add(name);
-        o.towns.push({ name, c: f.geometry.coordinates, rank: rank + (q.rank || 15) });
+        const q = f.properties, en = q['name:en'] || q.name_en || q['name:latin'] || q.name, n = { th: q['name:th'] || en, en, lo: q.name || en }, rank = { city: 0, town: 20 }[q.class];
+        if (rank === undefined || !en || f.geometry.type !== 'Point' || seen.has(en)) continue;
+        seen.add(en);
+        o.towns.push({ n, c: f.geometry.coordinates, rank: rank + (q.rank || 15) });
       }
       o.towns.sort((a, b) => a.rank - b.rank);
     } catch { o.half = true; /* no map: the route is still drawn */ } finally {
@@ -338,7 +342,7 @@ const Poster = (() => {
           const img = mine && await load(mine);
           if (img) got.set(s, { s, img, credit: '', own: true });
           else if (navigator.onLine !== false) {
-            const w = await wikiPic(s);
+            const w = await wikiPic({ ...s, name: s.raw || s.name, city: s.rawCity || s.city }); // as it is written in the plan
             if (w && !used.has(w.url)) {
               used.add(w.url);
               const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000), r = await fetch(w.url, { signal: ctl.signal }).finally(() => clearTimeout(t)), im = r.ok && await load(await r.blob());
@@ -496,7 +500,7 @@ const Poster = (() => {
       if (!places.length) l = [m.l[0].name];
       else if (places.length <= 2) l = left.map((s) => s.name);
       else if (cities.every(Boolean)) { for (let i = 0; i < cities.length; i += 2) l.push(cities.slice(i, i + 2).join(' · ') + (cities[i + 2] ? ' ·' : '')); } // many places on one spot: say which towns
-      else if (left.length) l = [left[0].name, ...(left.length > 1 ? [`+ อีก ${left.length - 1} ที่`] : [])];
+      else if (left.length) l = [left[0].name, ...(left.length > 1 ? [T.more(left.length - 1)] : [])];
       if (!l.length) continue;
       font(small);
       let best = null, w = 0;
@@ -521,9 +525,9 @@ const Poster = (() => {
     const told = new Set(o.stops.flatMap((s) => [s.city, s.name]).map(bare)), towns = [];
     for (const t of o.towns) {
       if (towns.length >= 16) break;
-      const [x, y] = o.px(t.c), w = wide(t.name, 21, 600), b = { x: x - w / 2 - 4, y: y - 30, w: w + 8, h: 38 };
-      if (told.has(bare(t.name)) || !inside(b) || hard.some((q) => hits(b, q, 6)) || roads(b) > 1) continue;
-      towns.push({ ...t, x, y }); hard.push({ x: b.x - 60, y: b.y - 30, w: b.w + 120, h: b.h + 60 });
+      const name = t.n[o.lang], [x, y] = o.px(t.c), w = wide(name, 21, 600), b = { x: x - w / 2 - 4, y: y - 30, w: w + 8, h: 38 };
+      if (told.has(bare(name)) || !inside(b) || hard.some((q) => hits(b, q, 6)) || roads(b) > 1) continue;
+      towns.push({ name, x, y }); hard.push({ x: b.x - 60, y: b.y - 30, w: b.w + 120, h: b.h + 60 });
     }
 
     // now the paint
@@ -573,7 +577,7 @@ const Poster = (() => {
     scale.draw();
     drawStrip(o);
     drawColumn(o);
-    text(`${CREDIT}${cards.some((c) => c.p.credit) ? ' · รูป: Wikimedia Commons' : ''}`, W - M, H - 11, 14.5, { w: 600, align: 'right', fill: '#4a4260', edge: 4, ec: 'rgba(255,255,255,.8)' });
+    text(`${T.map} © OpenStreetMap contributors · OpenFreeMap · ${T.high}: Mapzen Terrain Tiles${cards.some((c) => c.p.credit) ? ` · ${T.pic}: Wikimedia Commons` : ''}`, W - M, H - 11, 14.5, { w: 600, align: 'right', fill: '#4a4260', edge: 4, ec: 'rgba(255,255,255,.8)' });
   }
   function scaleBar(o) { // compass and scale, top right
     const mPer = (40075016.7 * Math.cos((latOf(o.cam.cy) * Math.PI) / 180)) / o.cam.world, want = mPer * 170, p10 = 10 ** Math.floor(Math.log10(want)), m = [5, 2, 1].map((k) => k * p10).find((v) => v <= want), len = m / mPer;
@@ -586,7 +590,7 @@ const Poster = (() => {
       const sx = cx - len / 2, sy = y + h - 24;
       g.lineWidth = 4; g.strokeStyle = INK; g.lineCap = 'butt';
       g.beginPath(); g.moveTo(sx, sy - 9); g.lineTo(sx, sy + 7); g.moveTo(sx, sy); g.lineTo(sx + len, sy); g.moveTo(sx + len, sy - 9); g.lineTo(sx + len, sy + 7); g.stroke();
-      text(m >= 1000 ? `${m / 1000} กม.` : `${m} ม.`, cx, sy - 13, 20, { w: 700, align: 'center', edge: 5, ec: PAPER });
+      text(m >= 1000 ? `${m / 1000} ${T.km}` : `${m} ${T.m}`, cx, sy - 13, 20, { w: 700, align: 'center', edge: 5, ec: PAPER });
     } };
   }
   const CELL = 168;
@@ -599,7 +603,7 @@ const Poster = (() => {
     if (!s.h) return;
     const x = s.x + (W - M - s.x - s.w) / 2, y = H - M - 8 - s.h, cy = y + s.h / 2;
     box(x, y, s.w, s.h, 24, PAPER, 4, 5);
-    text('🛣️ ระยะทาง', x + 24, cy - 17, 27); text('โดยประมาณ', x + 24, cy + 19, 22, { w: 600, fill: '#6b6480' });
+    text(`🛣️ ${T.dist}`, x + 24, cy - 17, 27); text(T.about, x + 24, cy + 19, 22, { w: 600, fill: '#6b6480' });
     let cx = x + 250;
     const cell = (c, a, b, t) => {
       g.beginPath(); g.moveTo(cx, y + 16); g.lineTo(cx, y + s.h - 16); g.lineWidth = 2.5; g.strokeStyle = 'rgba(43,33,64,.18)'; g.stroke();
@@ -609,31 +613,70 @@ const Poster = (() => {
       text(b, cx + CELL / 2, y + 60, 24, { align: 'center' }); text(t, cx + CELL / 2, y + 85, 18, { w: 600, align: 'center', fill: '#6b6480', max: CELL - 10 });
       cx += CELL;
     };
-    if (s.days) for (const d of data.days) cell(d.c, `วันที่ ${d.d}`, d.km || '–', d.time || ' ');
-    cell('#ffd84d', 'รวม', data.total.km, data.total.time);
+    if (s.days) for (const d of data.days) cell(d.c, T.day(d.d), d.km || '–', d.time || ' ');
+    cell('#ffd84d', T.all, data.total.km, data.total.time);
   }
 
   /* ---------------- running it ---------------- */
   const say = (s, part = 0) => { $s('.fm-wait b').textContent = s; $s('.fm-wait > i > i').style.width = `${Math.round(part * 100)}%`; };
+  const LANG_AT = 'poster-lang';
+  function arrange(o) { // everything that depends on how long the words are
+    o.lang = o.data.lang;
+    T = WORDS[o.lang === 'en' ? 'en' : 'th'];
+    o.col = planColumn(o.data);
+    Object.assign(o, { W: o.col.W, H: o.col.H });
+    o.strip = planStrip(o);
+    o.area = { x0: M + o.col.w + 10, y0: M - 8, x1: o.W - M + 8, y1: o.H - M - (o.strip.h ? o.strip.h + 14 : 6) };
+    o.stops = mainStops(o.data.stops);
+    const kept = new Set(o.stops.map((s) => keyOf(s.c)));
+    o.legs = o.data.legs.filter((l) => kept.has(keyOf(l.pts[0])) && kept.has(keyOf(l.pts[l.pts.length - 1])));
+    aim(o);
+    for (const p of o.pics) p.s = o.stops.find((s) => s.no === p.s.no) || p.s;
+  }
+  async function setLang(lang) { // the same poster with the names in another language
+    const o = O, old = o.data, view = () => [o.W, o.H, o.cam.world, o.cam.cx, o.cam.cy].join(), was = view();
+    o.busy = true;
+    root.classList.remove('on', 'big');
+    say('กำลังเปลี่ยนภาษา...', .05);
+    try {
+      const data = await o.prepare(say, () => O !== o, lang);
+      if (O !== o) return;
+      if (!data) throw new Error('no data');
+      o.data = data;
+      arrange(o);
+      if (view() !== was) { // longer or shorter names: the picture got another size
+        say('กำลังวาดแผนที่...', .8);
+        const base = await paintMap(o);
+        if (O !== o) return;
+        o.base.width = o.base.height = 1;
+        o.base = base;
+      }
+      await make(o);
+      try { localStorage.setItem(LANG_AT, lang); } catch { /* only for now */ }
+    } catch (e) {
+      console.error(e);
+      if (O !== o) return;
+      o.data = old;
+      arrange(o);
+      toast('เปลี่ยนภาษาไม่สำเร็จ ลองใหม่อีกทีนะ', 3000);
+    }
+    o.busy = false;
+    if (O === o) root.classList.add('on');
+  }
   async function open(prepare, onClose) {
     if (O) return;
-    const o = O = { onClose, pics: [] };
+    const o = O = { prepare, onClose, pics: [] };
+    let want = 'th';
+    try { want = localStorage.getItem(LANG_AT) || 'th'; } catch { /* blocked */ }
     root.classList.remove('hidden', 'on', 'big');
     say('กำลังเตรียมเส้นทาง...');
     const fonts = Promise.all([600, 700].map((w) => document.fonts?.load(`${w} 24px ${FONT}`, 'กA1'))).catch(() => {});
-    try { o.data = await prepare(say, () => O !== o); } catch { o.data = null; }
+    try { o.data = await prepare(say, () => O !== o, want); } catch { o.data = null; }
     if (O !== o) return;
     if (!o.data?.stops.some((s) => s.no)) { close(); return void toast('ยังไม่มีที่เที่ยวที่มีตำแหน่ง ใส่ที่เที่ยวลงวันก่อนนะ', 3000); }
     await Promise.race([fonts, new Promise((r) => setTimeout(r, 5000))]);
     try {
-      o.col = planColumn(o.data);
-      Object.assign(o, { W: o.col.W, H: o.col.H });
-      o.strip = planStrip(o);
-      o.area = { x0: M + o.col.w + 10, y0: M - 8, x1: o.W - M + 8, y1: o.H - M - (o.strip.h ? o.strip.h + 14 : 6) };
-      o.stops = mainStops(o.data.stops);
-      const kept = new Set(o.stops.map((s) => keyOf(s.c)));
-      o.legs = o.data.legs.filter((l) => kept.has(keyOf(l.pts[0])) && kept.has(keyOf(l.pts[l.pts.length - 1])));
-      aim(o);
+      arrange(o);
       let share = 0, seen = 0;
       const tell = () => say(seen ? `กำลังหารูปสถานที่... ได้แล้ว ${seen} รูป` : 'กำลังวาดแผนที่...', .1 + share * .85);
       tell();
@@ -659,7 +702,8 @@ const Poster = (() => {
     if (o.url) URL.revokeObjectURL(o.url);
     o.file = new File([blob], `${o.data.file}.jpg`, { type: 'image/jpeg' });
     $s('.ps-view img').src = o.url = URL.createObjectURL(blob);
-    $s('.ps-tip').innerHTML = o.half ? '⚠️ แผนที่พื้นหลังโหลดไม่ครบ <br>เน็ตดีๆ แล้วลองกดใหม่อีกที' : o.pics.length ? 'แตะรูปใหญ่เพื่อซูม <br>รูปเล็กไหนไม่ตรงสถานที่ แตะเพื่อเอาออก' : 'แตะรูปเพื่อซูม';
+    $s('.ps-lang').innerHTML = `<span>ชื่อสถานที่</span>${o.data.langs.map(([l, t]) => `<button data-s="lang" data-l="${l}" class="${l === o.lang ? 'on' : ''}" aria-pressed="${l === o.lang}" lang="${l === 'lo' ? '' : l}">${esc(t)}</button>`).join('')}`;
+    $s('.ps-tip').innerHTML = o.data.miss ? `⚠️ ยังแปลไม่ได้ ${o.data.miss} ชื่อ <br>แตะที่นั้นในแผนแล้วพิมพ์ชื่อใหม่เองได้` : o.half ? '⚠️ แผนที่พื้นหลังโหลดไม่ครบ <br>เน็ตดีๆ แล้วลองกดใหม่อีกที' : o.pics.length ? 'แตะรูปใหญ่เพื่อซูม <br>รูปเล็กไหนไม่ตรงสถานที่ แตะเพื่อเอาออก' : 'แตะรูปเพื่อซูม';
     $s('.ps-pics').innerHTML = o.pics.map((p, i) => (p.on && !p.shown ? '' : `<button data-s="pic" data-i="${i}" class="${p.on ? 'on' : ''}" aria-pressed="${p.on}" style="--c:${o.data.days[p.s.d - 1].c}"><img src="${p.img.src}" alt=""><i>${p.s.no}</i><small>${esc(p.s.name)}</small></button>`)).join(''); // no room for it on the picture: not listed either
   }
   async function save() {
@@ -694,6 +738,7 @@ const Poster = (() => {
     const b = e.target.closest('[data-s]'), a = b?.dataset.s, view = $s('.ps-view');
     if (a === 'close') close();
     else if (a === 'save') save();
+    else if (a === 'lang') { if (O?.file && !O.busy && b.dataset.l !== O.lang) setLang(b.dataset.l); }
     else if (a === 'pic' && O?.file && !O.busy) {
       const o = O, p = o.pics[+b.dataset.i], x = $s('.ps-pics').scrollLeft;
       o.busy = true;

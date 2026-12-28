@@ -27,5 +27,6 @@ const Shops = (() => {
     detail: (r) => ask('detail', ...r.split('/').map(Number)),
     near: (...a) => ask('near', ...a),
     search: (...a) => ask('search', ...a),
+    names: (list) => ask('names', list),
   };
 })();

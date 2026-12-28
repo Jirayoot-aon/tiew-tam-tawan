@@ -404,7 +404,45 @@ const OPS = {
     });
     return out.sort((a, b) => b[0] - a[0]).slice(0, 8).map(([, t, i, dist]) => ({ ...record(t, i), dist }));
   },
+  // what the map calls these places in Thai, English and the language of the country; a place counts only with the very same name close by
+  names: async (list) => {
+    const raw = new Map(), rows = (kind, x, y) => { // read once for all places in the same tile
+      const k = `${kind}/${x}/${y}`;
+      if (!raw.has(k)) raw.set(k, limit(kind === 'osm' ? osmNames(x, y) : ovNames(x, y), kind === 'osm' ? 9000 : 8000));
+      return raw.get(k);
+    };
+    const look = async (kind, p) => {
+      const [px, py] = toXY(p.lat, p.lng), mpu = metres(py), d = 400 / mpu / EXT, q = norm(p.name), want = [];
+      for (let x = Math.floor(px - d); x <= Math.floor(px + d); x++) for (let y = Math.floor(py - d); y <= Math.floor(py + d); y++) want.push(rows(kind, x, y).then((l) => ({ x, y, l })));
+      let best = null;
+      for (const t of await Promise.all(want)) for (const f of t.l) {
+        const n = f.names(p.lang), dist = distTo(t, f, px, py, mpu);
+        if (dist <= 400 && dist < (best?.dist ?? Infinity) && [n.th, n.en, n.lo, n.raw].some((s) => s && norm(s) === q)) best = { dist, th: n.th, en: n.en, lo: n.lo };
+      }
+      return best;
+    };
+    return Promise.all(list.map(async (p) => await look('osm', p) || await look('ov', p).catch(() => null)));
+  },
 };
+async function osmNames(x, y) {
+  const r = await fetch((await osmUrl()).replace('{z}', Z).replace('{x}', x).replace('{y}', y)), out = [];
+  if (r.status === 404 || r.status === 204) return out;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const b = new Uint8Array(await r.arrayBuffer());
+  for (const layer of ['poi', 'park', 'water_name', 'mountain_peak', 'aerodrome_label']) readLayer(b, layer, (f) => {
+    const raw = f.get('name');
+    if (raw) out.push({ x: f.x, y: f.y, names: (lang) => ({ raw, th: f.get('name:th'), en: f.get('name:en'), lo: (lang && f.get(`name:${lang}`)) || raw }) });
+  });
+  return out;
+}
+async function ovNames(x, y) {
+  const t = await (await overture()).getZxy(Z, x, y), out = [];
+  if (t) readLayer(new Uint8Array(t.data), 'place', (f) => {
+    const raw = String(f.get('@name') || '').trim(), names = f.get('names'), c = names && names.includes('"common"') ? parse(names)?.common : null;
+    if (raw && c) out.push({ x: f.x, y: f.y, names: (lang) => ({ raw, th: c.th, en: c.en, lo: c[lang] || raw }) }); // only one name: nothing to learn
+  });
+  return out;
+}
 onmessage = async ({ data: { id, op, args } }) => {
   try {
     const r = await OPS[op](...args);

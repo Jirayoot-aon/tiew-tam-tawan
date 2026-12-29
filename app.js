@@ -1197,8 +1197,9 @@ async function openPin(id) {
 
     <h3>💰 ค่าใช้จ่ายที่นี่ <small id="expTotal"></small></h3>
     <div class="card exp">
-      <div class="exp-cats">${Object.entries(EXP_CATS).map(([k, [ic, l]], i) =>
-        `<label><input type="radio" name="expCat" value="${k}" ${i === 0 ? 'checked' : ''}><span>${ic} ${l}</span></label>`).join('')}</div>
+      <div class="exp-cats">${Object.entries(catsOf(trips.find((t) => t.id === pin.tripId)?.plan)).map(([k, [ic, l]], i) =>
+        `<label><input type="radio" name="expCat" value="${esc(k)}" ${i === 0 ? 'checked' : ''}><span>${esc(ic)} ${esc(l)}</span></label>`).join('')}</div>
+      ${((crew) => (crew?.length > 1 ? `<label class="exp-by">🙋 ใครจ่าย <select id="expBy">${crew.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select></label>` : ''))(trips.find((t) => t.id === pin.tripId)?.plan?.crew)}
       <div class="exp-form">
         <input id="expAmt" type="number" inputmode="decimal" placeholder="เท่าไหร่" min="0" step="any">
         <select id="expCur">${[...new Set([currencyOf(pin.cc) || 'THB', 'THB', 'USD'])].map((c) => `<option>${c}</option>`).join('')}</select>
@@ -1937,6 +1938,7 @@ const EXP_CATS = {
   food: ['🍜', 'กิน', '#ff5a7a'], transport: ['🚕', 'เดินทาง', '#ffb800'], stay: ['🛏️', 'ที่พัก', '#8a6bff'],
   shop: ['🛍️', 'ช้อป', '#3aa0ff'], fun: ['🎟️', 'เที่ยว', '#2bb673'], other: ['✨', 'อื่นๆ', '#c9b6ff'],
 };
+const catsOf = (plan) => ({ ...EXP_CATS, ...Object.fromEntries((plan?.cats || []).map((c) => [c.id, [c.ic, c.name, c.c]])) }); // the six, and the owner's own for this trip
 const fmtMoney = (n, code) => `${n.toLocaleString('th-TH', { maximumFractionDigits: 2 })} ${code}`;
 
 async function renderExpenses() {
@@ -1948,13 +1950,14 @@ async function renderExpenses() {
     if (x.thb == null && (x.thb = await toBaht(x.amount, x.currency)) != null) await dbPut('expenses', x);
   }
   if (current?.pin?.id !== pinId || !$('#expList')) return;
-  const total = list.reduce((s, x) => s + (x.thb || 0), 0);
+  const total = list.reduce((s, x) => s + (x.thb || 0), 0), plan = current.pin.tripId && (await dbGet('trips', current.pin.tripId))?.plan, CAT = catsOf(plan), who = (x) => plan?.crew?.find((c) => c.id === x.by)?.name;
+  if (current?.pin?.id !== pinId || !$('#expList')) return;
   $('#expTotal').textContent = list.length ? `รวม ${baht(total)}` : '';
   $('#expList').innerHTML = list.map((x) => `
     <div class="exp-row">
-      <span class="exp-ic" style="--c:${EXP_CATS[x.cat]?.[2] || '#c9b6ff'}">${EXP_CATS[x.cat]?.[0] || '✨'}</span>
+      <span class="exp-ic" style="--c:${CAT[x.cat]?.[2] || '#c9b6ff'}">${esc(CAT[x.cat]?.[0] || '✨')}</span>
       <div class="exp-txt"><b>${esc(fmtMoney(x.amount, x.currency))}</b>${x.currency !== 'THB' ? ` <span class="muted">≈ ${baht(x.thb)}</span>` : ''}
-        <div class="muted">${esc(x.note || EXP_CATS[x.cat]?.[1] || '')}</div></div>
+        <div class="muted">${esc([x.note || CAT[x.cat]?.[1] || '', who(x) && `${who(x)} จ่าย`].filter(Boolean).join(' · '))}</div></div>
       <button class="icon sm" data-delexp="${x.id}" aria-label="ลบรายการ">✕</button>
     </div>`).join('') || '<div class="muted" style="margin-top:8px">ยังไม่ได้จด — จดไว้จะได้รู้ว่าทริปนี้ใช้ไปเท่าไหร่</div>';
 }
@@ -1965,7 +1968,7 @@ async function addExpense() {
   const x = {
     id: uid(), pinId: current.pin.id, created: Date.now(), amount, currency,
     cat: body.querySelector('input[name=expCat]:checked')?.value || 'other',
-    note: $('#expNote').value.trim(), thb: await toBaht(amount, currency),
+    note: $('#expNote').value.trim(), by: $('#expBy')?.value || '', thb: await toBaht(amount, currency),
   };
   await dbPut('expenses', x);
   $('#expAmt').value = '';

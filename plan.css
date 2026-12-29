@@ -319,3 +319,24 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .pl-names summary { font-size: 13px; font-weight: 700; color: #5b4b8a; cursor: pointer; }
 .pl-names .row { margin: 8px 0 0; }
 .pl-names small { font-weight: 400; opacity: .7; }
+/* who paid, who owes whom */
+.pl-split .pl-due { margin: 10px 0; }
+.pl-sub { margin: 14px 0 6px; font-size: 14px; font-weight: 700; }
+.pl-owe, .pl-each { display: flex; align-items: center; gap: 10px; padding: 9px 11px; margin-bottom: 7px; font-size: 14px; border: 2.5px solid var(--ink); border-radius: 14px; background: #ffe3e0; }
+.pl-owe > span, .pl-each > span { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.pl-owe strong { font-size: 16px; white-space: nowrap; }
+.pl-owe .chip { flex: none; padding: 5px 10px; font-size: 13px; }
+.pl-owe.ok { background: var(--mint); opacity: .85; font-size: 13px; }
+.pl-each { background: var(--paper); }
+.pl-each small, .pl-by { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.pl-each strong { flex: none; font-size: 14px; text-align: right; }
+.pl-each .up { color: #16794c; }
+.pl-each .down { color: #b3261e; }
+.pl-lost { width: 100%; text-align: left; line-height: 1.45; }
+.pl-crew { width: 100%; margin-bottom: 8px; }
+.pl-whor { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 2px dashed #e8dfcc; font-size: 14px; }
+.pl-whor span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pl-whor small { display: block; color: var(--muted); }
+.pl-whor select { flex: none; width: 42%; }
+.exp-by { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 14px; font-weight: 700; }
+.exp-by select { flex: 1; }

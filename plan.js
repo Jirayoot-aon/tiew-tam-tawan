@@ -132,12 +132,12 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     want: { ic: '🌟', label: 'สิ่งที่อยากทำ', hint: 'อยากกิน อยากดู อยากลอง ใส่ไว้ก่อนเลย',
       pre: ['ลองอาหารท้องถิ่น', 'ถ่ายรูปพระอาทิตย์ตก', 'ซื้อของฝาก', 'จับภูตประจำเมือง 🎮'] },
   };
-  const TABS = { over: ['🧳', 'ภาพรวม'], places: ['🚗', 'เส้นทาง'], days: ['🗓️', 'รายวัน'], money: ['💰', 'งบ'], checks: ['✅', 'เช็คลิสต์'] };
+  const TABS = { over: ['🧳', 'ภาพรวม'], places: ['🚗', 'เส้นทาง'], days: ['🗓️', 'รายวัน'], money: ['💰', 'ค่าใช้จ่าย'], checks: ['✅', 'เช็คลิสต์'] };
   const DAY_C = ['#ff6b6b', '#ff9f1c', '#2bb673', '#3aa0ff', '#8a6bff', '#ff5fa2', '#00a6a6', '#b5651d'];
   const dayColor = (d) => (d ? DAY_C[(d - 1) % DAY_C.length] : '#ffd84d');
   const MAX_DAYS = 60;
 
-  const emptyPlan = () => ({ start: '', end: '', people: 1, budget: 0, about: '', places: [], books: [], costs: [], checks: { before: [], pack: [], want: [] } });
+  const emptyPlan = () => ({ start: '', end: '', people: 1, budget: 0, about: '', places: [], books: [], costs: [], crew: [], cats: [], paybacks: [], checks: { before: [], pack: [], want: [] } });
   const norm = (p) => { const e = emptyPlan(); return { ...e, ...p, checks: { ...e.checks, ...(p?.checks || {}) } }; };
 
   /* ---------------- dates ---------------- */
@@ -416,7 +416,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   const byWhen = (a, b) => `${a.date || '9999'}${a.dep || ''}`.localeCompare(`${b.date || '9999'}${b.dep || ''}`);
   // paid or not is only about our own bookings: never shown on a shared plan
   const paidTag = (b) => (P.ro || !(b.amount > 0 || b.paid) ? '' : `<i class="tag pl-paid ${b.paid ? 'yes' : ''}">${b.paid ? '✅ จ่ายแล้ว' : '⏳ ยังไม่จ่าย'}</i>`);
-  const fromMoney = '<i class="tag pl-paid yes">💰 จากงบ</i>';
+  const fromMoney = '<i class="tag pl-paid yes">💰 จากค่าใช้จ่าย</i>';
   function bookCard(b, c) { // c: its price, when that was written down in the budget
     const price = b.amount > 0 ? fmtMoney(b.amount, b.currency) : c ? fmtMoney(c.amount, c.currency) : '';
     const foot = [b.name, b.no, price].filter(Boolean).map(esc).join(' · ');
@@ -628,33 +628,173 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
 
   /* ---- money ---- */
-  function spent() {
-    const p = P.plan;
+  function spent() { // ref: the stored thing itself, src: where it lives
+    const p = P.plan, pay = (x) => ({ by: x.by || '', not: x.not || [], ref: x });
     return [
-      ...p.books.filter((b) => b.amount > 0).map((b) => ({ id: b.id, act: 'book', cat: BOOK[b.type].cat, name: b.name || (b.from ? `${b.from} – ${b.to}` : BOOK[b.type].label), amount: b.amount, currency: b.currency, thb: b.thb, day: dayOf(p, b.date), due: !b.paid })),
-      ...p.costs.map((c) => ({ ...c, act: 'cost', day: c.day <= nDays(p) ? c.day : 0 })),
-      ...P.exp.map((x) => ({ id: x.pinId, act: 'pin', cat: x.cat, name: `${x.note || EXP_CATS[x.cat]?.[1] || ''} · ${P.pins.find((q) => q.id === x.pinId)?.name || ''}`, amount: x.amount, currency: x.currency, thb: x.thb, day: dayOf(p, localDay(x.created)) })),
+      ...p.books.filter((b) => b.amount > 0).map((b) => ({ ...pay(b), id: b.id, act: 'book', cat: BOOK[b.type].cat, name: b.name || (b.from ? `${b.from} – ${b.to}` : BOOK[b.type].label), amount: b.amount, currency: b.currency, thb: b.thb, day: dayOf(p, b.date), due: !b.paid })),
+      ...p.costs.map((c) => ({ ...c, ...pay(c), act: 'cost', day: c.day <= nDays(p) ? c.day : 0 })),
+      ...P.exp.map((x) => ({ ...pay(x), id: p.crew.length ? x.id : x.pinId, act: p.crew.length ? 'exp' : 'pin', cat: x.cat, name: `${x.note || catsOf(p)[x.cat]?.[1] || ''} · ${P.pins.find((q) => q.id === x.pinId)?.name || ''}`, amount: x.amount, currency: x.currency, thb: x.thb, day: dayOf(p, localDay(x.created)) })),
     ];
   }
+  /* ---- who paid, and who owes whom ----
+     crew: [{ id, name }]. A payment has by (who paid) and not (who does not share it), so somebody added later shares in everything.
+     paybacks: money already handed back, [{ id, from, to, thb }]. */
+  const whoIs = (p, id) => p.crew.find((c) => c.id === id)?.name || '';
+  const sharers = (p, x) => { const l = p.crew.filter((c) => !x.not.includes(c.id)); return l.length ? l : p.crew; };
+  function settle(p, items) {
+    const net = new Map(p.crew.map((c) => [c.id, { c, paid: 0, share: 0, net: 0 }])), lost = [], out = [];
+    let tot = 0;
+    for (const x of items) {
+      if (x.due) continue; // nobody has paid it yet
+      if (!net.has(x.by)) { lost.push(x); continue; }
+      if (x.thb == null) continue; // no exchange rate yet
+      const l = sharers(p, x);
+      tot += x.thb;
+      net.get(x.by).paid += x.thb;
+      for (const c of l) net.get(c.id).share += x.thb / l.length;
+    }
+    for (const q of net.values()) q.net = q.paid - q.share;
+    for (const b of p.paybacks) if (net.has(b.from) && net.has(b.to)) { net.get(b.from).net += b.thb; net.get(b.to).net -= b.thb; }
+    const left = [...net.values()].map((q) => ({ c: q.c, v: q.net }));
+    for (let k = 0; left.length > 1 && k < 60; k++) { // the biggest debt goes to the one who is owed most: the fewest transfers
+      left.sort((a, b) => b.v - a.v);
+      const hi = left[0], lo = left.at(-1), v = Math.min(hi.v, -lo.v);
+      if (v < 1) break;
+      out.push({ from: lo.c, to: hi.c, thb: v });
+      hi.v -= v; lo.v += v;
+    }
+    const order = p.crew.map((c) => c.id);
+    out.sort((a, b) => order.indexOf(a.from.id) - order.indexOf(b.from.id));
+    return { people: [...net.values()], out, lost, tot, even: items.every((x) => x.due || !x.by || !x.not.some((id) => net.has(id))) };
+  }
+  function splitCard(items) {
+    const p = P.plan;
+    if (P.ro) return '';
+    if (p.crew.length < 2) return `<div class="card pl-card pl-split">${cardHead('🤝', 'หารค่าใช้จ่ายกับเพื่อน')}<p class="muted">ใส่ชื่อคนในทริป แล้วจดว่าใครจ่ายค่าอะไร แอปจะบอกให้ว่าใครต้องโอนให้ใครเท่าไหร่</p>${btn('crew', '👥 ใส่ชื่อคนในทริป', 'primary pl-wide')}</div>`;
+    const s = settle(p, items), done = p.paybacks.filter((b) => whoIs(p, b.from) && whoIs(p, b.to));
+    return `<div class="card pl-card pl-split">${cardHead('🤝', 'สรุปหารกัน', btn('crew', `👥 ${p.crew.length} คน ✏️`))}
+      ${s.lost.length ? `<button class="pl-ask pl-lost" data-p="who">⚠️ มี ${s.lost.length} รายการยังไม่ระบุว่าใครจ่าย ยังไม่นับในสรุปนี้ <u>แตะเพื่อใส่</u></button>` : ''}
+      <div class="pl-due"><span>รวมที่หารกัน<b>${baht(s.tot)}</b></span><span>${s.even ? 'ตกคนละ' : 'เฉลี่ยคนละ'}<b>${baht(s.tot / p.crew.length)}</b></span></div>
+      <div class="pl-sub">💸 ต้องโอนคืนใครบ้าง</div>
+      ${s.out.map((o) => `<div class="pl-owe"><span><b>${esc(o.from.name)}</b> โอนให้ <b>${esc(o.to.name)}</b></span><strong>${baht(o.thb)}</strong>${btn('payback', 'โอนแล้ว', 'chip', `data-from="${esc(o.from.id)}" data-to="${esc(o.to.id)}" data-v="${o.thb}"`)}</div>`).join('') || `<p class="muted">${s.tot ? 'เรียบร้อย ไม่มีใครต้องโอนแล้ว 🎉' : 'จดค่าใช้จ่ายและใส่ว่าใครจ่าย แล้วยอดโอนจะขึ้นตรงนี้'}</p>`}
+      ${done.map((b) => `<div class="pl-owe ok"><span>✅ ${esc(whoIs(p, b.from))} โอนให้ ${esc(whoIs(p, b.to))} แล้ว</span><strong>${baht(b.thb)}</strong>${btn('unpay', '↩︎', 'chip', `data-id="${esc(b.id)}" aria-label="ยกเลิกว่าโอนแล้ว"`)}</div>`).join('')}
+      <div class="pl-sub">🙋 ยอดของแต่ละคน</div>
+      ${s.people.map((q) => `<div class="pl-each"><span><b>${esc(q.c.name)}</b><small>จ่ายไปแล้ว ${baht(q.paid)} · ส่วนของตัวเอง ${baht(q.share)}</small></span><strong class="${q.net >= 1 ? 'up' : q.net <= -1 ? 'down' : ''}">${q.net >= 1 ? `ได้คืน ${baht(q.net)}` : q.net <= -1 ? `จ่ายเพิ่ม ${baht(-q.net)}` : 'พอดี ✓'}</strong></div>`).join('')}
+      ${s.tot ? btn('sendSum', '📤 ส่งสรุปให้เพื่อน', 'ghost pl-wide') : ''}</div>`;
+  }
+  async function sendSum() {
+    const p = P.plan, items = spent(), s = settle(p, items), name = P.trip.name, l = items.filter((x) => !x.due && whoIs(p, x.by) && x.thb != null);
+    const text = [`💰 ค่าใช้จ่าย ${name}`, `รวม ${baht(s.tot)} · หาร ${p.crew.length} คน ${s.even ? 'ตกคนละ' : 'เฉลี่ยคนละ'} ${baht(s.tot / p.crew.length)}`, '',
+      '🧾 ใครจ่ายอะไร', ...p.crew.flatMap((c) => l.filter((x) => x.by === c.id).map((x) => { const w = sharers(p, x); return `• ${c.name} จ่าย ${x.name.replace(/ · $/, '')} ${baht(x.thb)}${w.length < p.crew.length ? ` (หาร ${w.map((q) => q.name).join(', ')})` : ''}`; })), '',
+      '💸 ต้องโอน', ...(s.out.length ? s.out.map((o) => `• ${o.from.name} → ${o.to.name} ${baht(o.thb)}`) : ['• ไม่มีใครต้องโอนแล้ว 🎉'])].join('\n');
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else { await navigator.clipboard.writeText(text); toast('คัดลอกสรุปแล้ว ✓ เอาไปวางส่งเพื่อนได้เลย', 3000); }
+    } catch (e) { if (e.name !== 'AbortError') prompt('คัดลอกสรุปนี้ส่งให้เพื่อน', text); }
+  }
+  async function joinCrew(ids) { // somebody new shares what everybody shares, not what was for a few
+    for (const x of spent()) if (x.not.length && ids.length) await putPay(x, { not: [...x.not, ...ids] });
+  }
+  function crewDlg() {
+    const p = P.plan, line = (c, i) => `<input class="pl-crew" data-id="${esc(c?.id || '')}" value="${esc(c?.name || '')}" maxlength="30" placeholder="${i ? `ชื่อเพื่อนคนที่ ${i}` : 'ชื่อเรา'}" aria-label="ชื่อคนที่ ${i + 1}" autocomplete="off">`;
+    const l = p.crew.length ? p.crew : Array.from({ length: Math.min(12, Math.max(2, p.people)) }, () => null);
+    modal('👥 คนในทริป', `<p class="muted">ปกติทุกรายการหารเท่ากันทุกคน รายการไหนไม่เกี่ยวกับใคร เอาออกได้ตอนจด</p><div id="crewList">${l.map(line).join('')}</div>${btn('crewAdd', '＋ เพิ่มคน', 'chip', 'type="button"')}<p class="note">ลบชื่อให้ว่างแล้วบันทึก = เอาคนนั้นออก · ชื่อเก็บในเครื่องนี้ ไม่ติดไปกับลิงก์แชร์ทริป</p>`, async () => {
+      const rows = [...modalEl.querySelectorAll('.pl-crew')].map((i) => ({ id: i.dataset.id, name: i.value.trim() })), next = rows.filter((r) => r.name).map((r) => ({ id: r.id || uid(), name: r.name }));
+      if (next.length < 2) return 'ใส่ชื่ออย่างน้อย 2 คนนะ';
+      if (new Set(next.map((r) => r.name)).size < next.length) return 'มีชื่อซ้ำกัน ลองใส่ให้ต่างกันนะ';
+      for (const c of p.crew) if (!next.some((r) => r.id === c.id) && (spent().some((x) => x.by === c.id) || p.paybacks.some((b) => b.from === c.id || b.to === c.id))) return `${esc(c.name)} มีรายการที่จ่ายหรือโอนไว้ เปลี่ยนคนจ่ายก่อน ถึงจะเอาออกได้`;
+      const had = p.crew.length;
+      p.crew = next;
+      p.people = next.length;
+      if (had) await joinCrew(next.filter((r) => !rows.some((q) => q.id === r.id)).map((r) => r.id));
+    });
+    modalEl.crewLine = line;
+  }
+  const payDefault = (x) => (x.by && whoIs(P.plan, x.by) ? x.by : '');
+  function payFields(x, fresh) { // who paid and who shares it: only once there are names
+    const { crew } = P.plan;
+    if (crew.length < 2) return '';
+    const by = payDefault(x) || (fresh ? (crew.some((c) => c.id === P.lastBy) ? P.lastBy : crew[0].id) : ''), not = x.not || [];
+    return `<div class="pl-f"><span>ใครจ่าย</span><div class="exp-cats">${crew.map((c) => `<label><input type="radio" name="by" value="${esc(c.id)}" ${c.id === by ? 'checked' : ''}><span>${esc(c.name)}</span></label>`).join('')}</div></div>
+      <div class="pl-f"><span>หารกับใครบ้าง (แตะเอาคนที่ไม่เกี่ยวออก)</span><div class="exp-cats">${crew.map((c) => `<label><input type="checkbox" name="w" value="${esc(c.id)}" ${not.includes(c.id) ? '' : 'checked'}><span>${esc(c.name)}</span></label>`).join('')}</div></div>`;
+  }
+  function readPay() { // → { by, not }, a message, or {} when there are no names yet
+    const w = [...modalEl.querySelectorAll('[name=w]')];
+    if (!w.length) return {};
+    if (!w.some((i) => i.checked)) return 'เลือกคนที่หารด้วยอย่างน้อย 1 คนนะ';
+    const by = modalEl.querySelector('[name=by]:checked')?.value || '';
+    if (by) P.lastBy = by;
+    return { by, not: w.filter((i) => !i.checked).map((i) => i.value) };
+  }
+  async function putPay(x, patch) { // x: an item of spent()
+    Object.assign(x.ref, patch);
+    if (x.act === 'exp' || x.act === 'pin') await dbPut('expenses', x.ref);
+  }
+  function editExp(id) { // written down on a pin: here only who paid it
+    const x = spent().find((q) => q.act === 'exp' && q.id === id);
+    if (!x) return;
+    modal(`${esc(catsOf(P.plan)[x.cat]?.[0] || '✨')} ${esc(x.name)}`, `<p><b>${esc(fmtMoney(x.amount, x.currency))}</b>${x.currency !== 'THB' && x.thb != null ? ` ≈ ${baht(x.thb)}` : ''}</p>${payFields(x)}<div class="row">${btn('pin', '📍 เปิดหมุดที่จดไว้', 'chip', `type="button" data-id="${esc(x.ref.pinId)}"`)}</div>`, async () => {
+      const pay = readPay();
+      if (typeof pay === 'string') return pay;
+      await putPay(x, pay);
+    });
+  }
+  function whoDlg() { // everything nobody is named for yet
+    const p = P.plan, l = settle(p, spent()).lost, opts = `<option value="">เลือก...</option>${p.crew.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}`;
+    modal('🙋 รายการไหนใครจ่าย', `${l.length > 1 ? F('ถ้าคนเดียวจ่ายทั้งหมด', `<select data-allby>${opts}</select>`) : ''}${l.map((x, i) => `<label class="pl-whor"><span>${esc(x.name)}<small>${x.thb == null ? esc(fmtMoney(x.amount, x.currency)) : baht(x.thb)}</small></span><select data-who="${i}">${opts}</select></label>`).join('')}`, async () => {
+      for (const s of modalEl.querySelectorAll('[data-who]')) if (s.value) await putPay(l[+s.dataset.who], { by: s.value });
+    });
+  }
+  modalEl.addEventListener('change', (e) => {
+    if (e.target.dataset.allby != null) modalEl.querySelectorAll('[data-who]').forEach((s) => { s.value = e.target.value; });
+    if (e.target.name === 'cat') { const box2 = modalEl.querySelector('.pl-newcat'); if (box2) { box2.hidden = e.target.value !== 'new'; if (!box2.hidden) box2.querySelector('input').focus(); } }
+  });
+  /* ---- topics of one's own, next to the six that are always there ---- */
+  const ICONS = [[/ของหวาน|ขนม|เค้ก|ไอศ|ไอติม/, '🍰'], [/รถไฟ|รถไฟฟ้า|bts|mrt|metro|subway/i, '🚇'], [/กาแฟ|คาเฟ่|ชา/, '☕'], [/น้ำมัน|ทางด่วน|ที่จอด|etc/i, '⛽'], [/เบียร์|เหล้า|บาร์/, '🍺'], [/ตั๋ว|บัตร|ค่าเข้า/, '🎫'], [/ของฝาก/, '🎁'], [/ยา|หมอ/, '💊'], [/ซิม|เน็ต|sim|wifi/i, '📶'], [/ประกัน|วีซ่า/, '🛂'], [/ออนเซ็น|สปา|นวด/, '♨️'], [/เครื่องบิน|กระเป๋า/, '✈️'], [/แท็กซี่|เช่ารถ|รถ/, '🚗'], [/อาหาร|ข้าว/, '🍱'], [/น้ำ/, '🥤']];
+  const HUES = ['#ff9ecb', '#7be0b5', '#ffa14a', '#9ad0ff', '#d9b3ff', '#c5e26d'];
+  function newCat(p, name) { // → its id; the same name twice is the same topic
+    const n = name.trim().slice(0, 20), old = Object.entries(catsOf(p)).find(([, c]) => c[1] === n);
+    if (old) return old[0];
+    const c = { id: `my-${uid()}`, name: n, ic: ICONS.find(([re]) => re.test(n))?.[1] || '🏷️', c: HUES[p.cats.length % HUES.length] };
+    p.cats.push(c);
+    return c.id;
+  }
+  function catsDlg() {
+    const p = P.plan;
+    modal('🏷️ หัวข้อที่เพิ่มเอง', `${p.cats.map((c) => F(`${esc(c.ic)} หัวข้อ`, `<input class="pl-mycat" data-id="${esc(c.id)}" value="${esc(c.name)}" maxlength="20">`)).join('')}${F('＋ หัวข้อใหม่', '<input class="pl-mycat" data-id="" maxlength="20" placeholder="เช่น ของหวาน, ค่ารถไฟฟ้า">')}<p class="note">ลบชื่อให้ว่างแล้วบันทึก = ลบหัวข้อ รายการข้างในจะย้ายไป ✨ อื่นๆ</p>`, async () => {
+      for (const i of modalEl.querySelectorAll('.pl-mycat')) {
+        const c = p.cats.find((q) => q.id === i.dataset.id), n = i.value.trim();
+        if (!c) { if (n) newCat(p, n); } else if (n) { if (n !== c.name) Object.assign(c, { name: n, ic: ICONS.find(([re]) => re.test(n))?.[1] || '🏷️' }); } else {
+          p.cats = p.cats.filter((q) => q !== c);
+          for (const x of p.costs) if (x.cat === c.id) x.cat = 'other';
+          for (const x of P.exp) if (x.cat === c.id) { x.cat = 'other'; await dbPut('expenses', x); }
+        }
+      }
+    });
+  }
   function vMoney() {
-    const { plan: p, ro } = P, items = spent(), n = nDays(p), sum = (l) => l.reduce((s, x) => s + (x.thb || 0), 0), tot = sum(items);
-    const due = sum(items.filter((x) => x.due)), left = p.budget - tot, byCat = Object.keys(EXP_CATS).map((k) => [k, items.filter((x) => (EXP_CATS[x.cat] ? x.cat : 'other') === k)]).filter(([, l]) => l.length).sort((a, b) => sum(b[1]) - sum(a[1]));
-    const groups = P.by === 'cat' ? byCat.map(([k, l]) => [EXP_CATS[k][0], EXP_CATS[k][1], EXP_CATS[k][2], l])
-      : Array.from({ length: n + 1 }, (_, d) => [d ? d : '✨', d ? `วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}` : 'นอกวันทริป / ไม่ระบุวัน', dayColor(d), items.filter((x) => (x.day || 0) === d)]).filter((g) => g[3].length);
-    const row = (x) => `<button class="pl-item" data-p="${x.act}" data-id="${esc(x.id)}"><span>${x.due && !ro ? '⏳ ' : ''}${esc(x.name)}</span><b>${x.thb == null ? esc(fmtMoney(x.amount, x.currency)) : baht(x.thb)}${x.currency !== 'THB' && x.thb != null ? `<small>${esc(fmtMoney(x.amount, x.currency))}</small>` : ''}</b></button>`;
+    const { plan: p, ro } = P, items = spent(), n = nDays(p), sum = (l) => l.reduce((s, x) => s + (x.thb || 0), 0), tot = sum(items), CATS2 = catsOf(p), team = !ro && p.crew.length > 1, heads = p.crew.length || p.people || 1;
+    if (P.by === 'who' && !team) P.by = 'cat';
+    const due = sum(items.filter((x) => x.due)), left = p.budget - tot, byCat = Object.keys(CATS2).map((k) => [k, items.filter((x) => (CATS2[x.cat] ? x.cat : 'other') === k)]).filter(([, l]) => l.length).sort((a, b) => sum(b[1]) - sum(a[1]));
+    const groups = P.by === 'cat' ? byCat.map(([k, l]) => [CATS2[k][0], esc(CATS2[k][1]), CATS2[k][2], l])
+      : P.by === 'who' ? [...p.crew.map((c, i) => ['🙋', esc(c.name), HUES[i % HUES.length], items.filter((x) => x.by === c.id)]), ['❔', 'ยังไม่ระบุคนจ่าย', '#e8dfcc', items.filter((x) => !whoIs(p, x.by))]].filter((g) => g[3].length)
+        : Array.from({ length: n + 1 }, (_, d) => [d ? d : '✨', d ? `วันที่ ${d} · ${fmtW(addDays(p.start, d - 1))}` : 'นอกวันทริป / ไม่ระบุวัน', dayColor(d), items.filter((x) => (x.day || 0) === d)]).filter((g) => g[3].length);
+    const payer = (x) => { if (!team) return ''; const w = sharers(p, x), who = whoIs(p, x.by); return `<small class="pl-by">${who ? `${esc(who)} จ่าย` : '❔ ยังไม่ระบุคนจ่าย'}${w.length < p.crew.length ? ` · หาร ${w.map((c) => esc(c.name)).join(', ')}` : ''}</small>`; };
+    const row = (x) => `<button class="pl-item" data-p="${x.act}" data-id="${esc(x.id)}"><span>${x.due && !ro ? '⏳ ' : ''}${esc(x.name)}${payer(x)}</span><b>${x.thb == null ? esc(fmtMoney(x.amount, x.currency)) : baht(x.thb)}${x.currency !== 'THB' && x.thb != null ? `<small>${esc(fmtMoney(x.amount, x.currency))}</small>` : ''}</b></button>`;
     return `<div class="card pl-card pl-money"><small>ใช้ไปและจองไว้แล้ว</small><div class="pl-total">${baht(tot)}</div>
         ${p.budget ? `<div class="pl-left ${left < 0 ? 'over' : ''}">${left < 0 ? `เกินงบ ${baht(-left)}` : `เหลือ ${baht(left)}`}</div>` : ''}
-        <div class="bar">${byCat.map(([k, l]) => `<span style="width:${(sum(l) / Math.max(tot, p.budget, 1)) * 100}%;background:${EXP_CATS[k][2]}"></span>`).join('')}</div>
+        <div class="bar">${byCat.map(([k, l]) => `<span style="width:${(sum(l) / Math.max(tot, p.budget, 1)) * 100}%;background:${CATS2[k][2]}"></span>`).join('')}</div>
         <div class="legend">${p.budget ? `จากงบ ${baht(p.budget)} · ใช้ ${Math.round((tot / p.budget) * 100)}%` : 'ยังไม่ได้ตั้งงบ'}</div>
         ${ro || !items.length ? '' : `<div class="pl-due"><span>✅ จ่ายแล้ว<b>${baht(tot - due)}</b></span><span>⏳ ยังไม่จ่าย<b>${baht(due)}</b></span></div>`}
         ${ro ? '' : btn('budget', p.budget ? '✏️ แก้งบ' : '🎯 ตั้งงบทริป')}</div>
-      <div class="pl-stats pl-3"><div class="pl-stat" style="--c:#8fd3ff"><small>เฉลี่ยต่อวัน</small><b>${n ? baht(tot / n) : '–'}</b></div><div class="pl-stat" style="--c:#7be0b5"><small>ต่อคน (${p.people})</small><b>${baht(tot / (p.people || 1))}</b></div><div class="pl-stat" style="--c:#c9b6ff"><small>รายการ</small><b>${items.length}</b></div></div>
       ${ro ? '' : btn('cost', '＋ จดค่าใช้จ่าย', 'primary pl-wide')}
-      ${items.length ? `<div class="pl-seg">${btn('by', 'ตามหมวด', P.by === 'cat' ? 'on' : '', 'data-k="cat"')}${btn('by', 'ตามวัน', P.by === 'day' ? 'on' : '', 'data-k="day"')}</div>` : ''}
+      ${splitCard(items)}
+      <div class="pl-stats pl-3"><div class="pl-stat" style="--c:#8fd3ff"><small>เฉลี่ยต่อวัน</small><b>${n ? baht(tot / n) : '–'}</b></div><div class="pl-stat" style="--c:#7be0b5"><small>ต่อคน (${heads})</small><b>${baht(tot / heads)}</b></div><div class="pl-stat" style="--c:#c9b6ff"><small>รายการ</small><b>${items.length}</b></div></div>
+      ${items.length ? `<div class="pl-seg">${btn('by', 'ตามหมวด', P.by === 'cat' ? 'on' : '', 'data-k="cat"')}${btn('by', 'ตามวัน', P.by === 'day' ? 'on' : '', 'data-k="day"')}${team ? btn('by', 'ตามคนจ่าย', P.by === 'who' ? 'on' : '', 'data-k="who"') : ''}</div>` : ''}
       ${groups.map(([ic, label, c, l]) => `<details class="card pl-card pl-group" open><summary><span class="exp-ic" style="--c:${c}">${ic}</span><span><b>${label}</b><small>${l.length} รายการ</small></span><span><b>${baht(sum(l))}</b><small>${tot ? Math.round((sum(l) / tot) * 100) : 0}% ของทั้งหมด</small></span></summary>${l.map(row).join('')}</details>`).join('')
-        || `<p class="muted">${ro ? 'เจ้าของทริปไม่ได้แชร์งบ' : 'ราคาจากการจอง และเงินที่จดไว้ในหมุด จะมารวมที่นี่ให้เอง'}</p>`}`;
+        || `<p class="muted">${ro ? 'เจ้าของทริปไม่ได้แชร์ค่าใช้จ่าย' : 'ราคาจากการจอง และเงินที่จดไว้ในหมุด จะมารวมที่นี่ให้เอง'}</p>`}
+      ${ro ? '' : btn('cats', '🏷️ หัวข้อที่เพิ่มเอง')}`;
   }
-
   /* ---- checklists ---- */
   function vChecks() {
     const { plan: p, ro } = P;
@@ -919,6 +1059,12 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       }
       trip.name = f.name.trim();
       Object.assign(p, { start: f.start, end: f.end, people: Math.min(99, Math.max(1, parseInt(f.people, 10) || 1)), budget: num(f.budget) });
+      if (p.crew.length) { // the names decide how many we are
+        const more = Array.from({ length: Math.max(0, p.people - p.crew.length) }, (_, i) => ({ id: uid(), name: `คนที่ ${p.crew.length + i + 1}` }));
+        p.crew.push(...more);
+        await joinCrew(more.map((c) => c.id));
+        if (p.people < p.crew.length) { p.people = p.crew.length; toast('ลดคนได้ที่ 👥 ในแถบค่าใช้จ่ายนะ', 3500); }
+      }
       // days that no longer exist: keep the places, just take them off the calendar
       let moved = 0;
       for (const x of [...p.places, ...p.costs]) if (x.day > nDays(p)) { x.day = 0; moved++; }
@@ -936,9 +1082,9 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       const { name, date, date2 } = extra.find((x) => x.cost === c.id) || {}, night = date || nightsMissing(p)[0] || p.start;
       b = { type, name, date: night, date2: date2 || (night ? addDays(night, 1) : '') };
     }
-    if (c) b = { ...b, amount: c.amount, currency: c.currency, paid: true };
+    if (c) b = { ...b, amount: c.amount, currency: c.currency, paid: true, by: c.by, not: c.not };
     const B = BOOK[b.type], leg = b.type === 'flight' || b.type === 'train', fl = b.type === 'flight';
-    modal(`${B.ic} ${B.label}`, `${c ? '<p class="muted">💰 ราคานี้มาจากที่จดไว้ในงบ พอบันทึกจะย้ายมาอยู่กับการจองนี้ ยอดรวมไม่นับซ้ำ</p>' : ''}${leg ? `
+    modal(`${B.ic} ${B.label}`, `${c ? '<p class="muted">💰 ราคานี้มาจากที่จดไว้ในค่าใช้จ่าย พอบันทึกจะย้ายมาอยู่กับการจองนี้ ยอดรวมไม่นับซ้ำ</p>' : ''}${leg ? `
       <div class="pl-2">${F(fl ? 'จาก (รหัสสนามบิน)' : 'จากสถานี', inp('from', b.from, fl ? 'list="plAir" placeholder="DMK" autocapitalize="characters" maxlength="3"' : 'maxlength="60"'))}${F(fl ? 'ไป' : 'ไปสถานี', inp('to', b.to, fl ? 'list="plAir" placeholder="FUK" autocapitalize="characters" maxlength="3"' : 'maxlength="60"'))}</div>
       ${fl ? `<datalist id="plAir">${Object.entries(AIR).map(([c, a]) => `<option value="${c}">${a.name}</option>`).join('')}</datalist>` : ''}
       <div class="pl-2">${F('วันที่ออก', inp('date', b.date, 'type="date"'))}${F('เวลาออก', inp('dep', b.dep, 'type="time"'))}</div>
@@ -946,7 +1092,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       <div class="pl-2">${F(fl ? 'สายการบิน' : 'บริษัท/ขบวน', inp('name', b.name, 'maxlength="60"'))}${F(fl ? 'เลขเที่ยวบิน' : 'ที่นั่ง', inp('no', b.no, 'maxlength="20"'))}</div>`
       : `${F(b.type === 'stay' ? 'ชื่อที่พัก' : 'บริษัทรถเช่า', inp('name', b.name, 'maxlength="80"'))}
       <div class="pl-2">${F(b.type === 'stay' ? 'เช็คอิน' : 'วันรับรถ', inp('date', b.date, `type="date" ${b.type === 'stay' ? 'data-next' : ''}`))}${F(b.type === 'stay' ? 'เช็คเอาท์' : 'วันคืนรถ', inp('date2', b.date2, 'type="date"'))}</div>`}
-      ${money(b)}<div class="exp-cats pl-pay"><label><input type="radio" name="paid" value="yes" ${b.paid ? 'checked' : ''}><span>✅ จ่ายแล้ว</span></label><label><input type="radio" name="paid" value="no" ${b.paid ? '' : 'checked'}><span>⏳ ยังไม่จ่าย</span></label></div>
+      ${money(b)}<div class="exp-cats pl-pay"><label><input type="radio" name="paid" value="yes" ${b.paid ? 'checked' : ''}><span>✅ จ่ายแล้ว</span></label><label><input type="radio" name="paid" value="no" ${b.paid ? '' : 'checked'}><span>⏳ ยังไม่จ่าย</span></label></div>${payFields(b)}
       ${F('โน้ต เช่น เลขจอง (ไม่ถูกแชร์ไปกับลิงก์)', inp('note', b.note, 'maxlength="200"'))}
       ${old ? btn('bookDel', '🗑️ ลบการจองนี้', 'pl-del', `type="button" data-id="${esc(b.id)}"`) : ''}`, async (f) => {
       if (!f.date) return 'ใส่วันที่ก่อนนะ';
@@ -954,7 +1100,9 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       if (fl) { f.from = f.from.trim().toUpperCase(); f.to = f.to.trim().toUpperCase(); }
       if (leg && (!f.from || !f.to)) return 'ใส่ต้นทางกับปลายทางก่อนนะ';
       if (b.type === 'stay' && (!f.date2 || f.date2 === f.date)) return 'ใส่วันเช็คเอาท์หลังวันเช็คอินนะ';
-      const nb = { ...b, ...f, id: b.id || uid(), amount: num(f.amount), paid: f.paid === 'yes' };
+      const pay = readPay();
+      if (typeof pay === 'string') return pay;
+      const { w, by, ...rest } = f, nb = { ...b, ...rest, ...pay, id: b.id || uid(), amount: num(f.amount), paid: f.paid === 'yes' };
       nb.thb = !nb.amount ? null : c?.thb != null && c.amount === nb.amount && c.currency === nb.currency ? c.thb : await toBaht(nb.amount, nb.currency);
       if (old) Object.assign(old, nb); else p.books.push(nb);
       if (c) { drop(p.costs, c.id); toast('เก็บเป็นการจองแล้ว ✓', 2000); }
@@ -963,14 +1111,20 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
   function editCost(id) {
     const p = P.plan, old = p.costs.find((c) => c.id === id), c = old || { cat: 'food', day: dayOf(p, today()) };
-    modal('💰 จดค่าใช้จ่าย', `<div class="exp-cats">${Object.entries(EXP_CATS).map(([k, [ic, l]]) => `<label><input type="radio" name="cat" value="${k}" ${k === c.cat ? 'checked' : ''}><span>${ic} ${l}</span></label>`).join('')}</div>
+    modal('💰 จดค่าใช้จ่าย', `<div class="exp-cats">${Object.entries(catsOf(p)).map(([k, [ic, l]]) => `<label><input type="radio" name="cat" value="${esc(k)}" ${k === c.cat ? 'checked' : ''}><span>${esc(ic)} ${esc(l)}</span></label>`).join('')}<label><input type="radio" name="cat" value="new"><span>＋ เพิ่มหัวข้อเอง</span></label></div>
+      <div class="pl-newcat" hidden>${F('ชื่อหัวข้อใหม่', inp('newcat', '', 'maxlength="20" placeholder="เช่น ของหวาน, ค่ารถไฟฟ้า"'))}</div>
       ${F('ค่าอะไร', inp('name', c.name, 'maxlength="80" placeholder="เช่น บัตรรถไฟ, ค่าเข้าชม"'))}
       <div class="pl-2">${F('เท่าไหร่', inp('amount', c.amount || '', 'type="number" inputmode="decimal" min="0" step="any"'))}${F('สกุลเงิน', curSel(c.currency))}</div>
+      ${payFields(c, !old)}
       ${F('วันไหน', daySel(c.day, 'ไม่ระบุวัน'))}
       ${old ? btn('costDel', '🗑️ ลบรายการนี้', 'pl-del', `type="button" data-id="${esc(c.id)}"`) : ''}`, async (f) => {
       const amount = num(f.amount);
       if (!amount) return 'ใส่จำนวนเงินก่อนนะ';
-      const nc = { ...c, id: c.id || uid(), cat: f.cat || 'other', name: f.name.trim() || EXP_CATS[f.cat]?.[1] || 'อื่นๆ', amount, currency: f.currency, day: +f.day, thb: await toBaht(amount, f.currency) };
+      const pay = readPay();
+      if (typeof pay === 'string') return pay;
+      if (f.cat === 'new' && !f.newcat.trim()) return 'พิมพ์ชื่อหัวข้อใหม่ก่อนนะ';
+      const cat = f.cat === 'new' ? newCat(p, f.newcat) : f.cat || 'other';
+      const nc = { ...c, ...pay, id: c.id || uid(), cat, name: f.name.trim() || catsOf(p)[cat]?.[1] || 'อื่นๆ', amount, currency: f.currency, day: +f.day, thb: await toBaht(amount, f.currency) };
       if (old) Object.assign(old, nc); else p.costs.push(nc);
     });
   }
@@ -1587,7 +1741,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const data = { v: 1, n: trip.name, s: p.start, e: p.end, k: p.people, a: o.notes ? p.about : '',
       p: p.places.map((x) => [x.name, r5(x.lat), r5(x.lng), x.cc, x.city, x.sub, x.icon, x.day || 0, x.time, o.notes ? x.note : '']) };
     if (o.books) data.b = p.books.map((b) => [b.type, b.from, b.to, b.date, b.dep, b.date2, b.arr, b.name, b.no, ...(o.money ? [b.amount, b.currency, b.thb] : [])]);
-    if (o.money) { data.g = p.budget; data.c = p.costs.map((c) => [c.cat, c.name, c.amount, c.currency, c.thb, c.day]); }
+    if (o.money) { data.g = p.budget; data.c = p.costs.map((c) => [EXP_CATS[c.cat] ? c.cat : 'other', c.name, c.amount, c.currency, c.thb, c.day]); }
     if (o.checks) data.x = Object.fromEntries(Object.keys(CHECKS).map((k) => [k, p.checks[k].map((x) => x.t)]));
     const raw = new TextEncoder().encode(JSON.stringify(data));
     const body2 = typeof CompressionStream === 'function' ? `1${b64(await pipe(raw, new CompressionStream('gzip')))}` : `0${b64(raw)}`;
@@ -1624,7 +1778,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   function shareDlg() {
     const tick = (k, l, on) => `<label class="pl-tick"><input type="checkbox" name="${k}" ${on ? 'checked' : ''}><span>${l}</span></label>`;
     modal('📤 แชร์ทริปให้เพื่อน', `<p class="muted">เพื่อนเปิดลิงก์แล้วดูแพลนได้ และกดคัดลอกเป็นทริปของตัวเองได้ ใครมีลิงก์ก็เปิดดูได้นะ เลือกว่าจะใส่อะไรไปบ้าง</p>
-      <div class="pl-ticks">${tick('notes', '📝 คำบรรยายและโน้ต', true)}${tick('checks', '✅ เช็คลิสต์', true)}${tick('books', '🎫 การจอง (วัน เวลา ชื่อที่พัก)', false)}${tick('money', '💰 งบและราคา', false)}</div>
+      <div class="pl-ticks">${tick('notes', '📝 คำบรรยายและโน้ต', true)}${tick('checks', '✅ เช็คลิสต์', true)}${tick('books', '🎫 การจอง (วัน เวลา ชื่อที่พัก)', false)}${tick('money', '💰 ค่าใช้จ่ายและราคา', false)}</div>
       <p class="note">ไม่ส่งรูป หมุดที่ปักจริง และเลขจอง · แก้แพลนทีหลังต้องส่งลิงก์ใหม่</p>`, async (f) => {
       const url = await pack(P.trip, f), name = P.trip.name;
       try {
@@ -1700,6 +1854,11 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     book: (d) => editBook(d.id, d.type, d.cost),
     bookDel: (d) => { if (!confirm('ลบการจองนี้?')) return false; drop(P.plan.books, d.id); closeModal(); return true; },
     cost: (d) => editCost(d.id),
+    crew: crewDlg, who: whoDlg, cats: catsDlg, sendSum,
+    exp: (d) => editExp(d.id),
+    crewAdd: () => { const l = $('#crewList'), n = l.children.length; if (n >= 20) return false; l.insertAdjacentHTML('beforeend', modalEl.crewLine(null, n)); l.lastElementChild.focus(); return false; },
+    payback: (d) => { P.plan.paybacks.push({ id: uid(), from: d.from, to: d.to, thb: +d.v }); toast('จดว่าโอนแล้ว ✓', 1800); return true; },
+    unpay: (d) => { drop(P.plan.paybacks, d.id); return true; },
     costDel: (d) => { drop(P.plan.costs, d.id); closeModal(); return true; },
     budget: async () => { const v = prompt('งบรวมทั้งทริป (บาท)', P.plan.budget || ''); if (v === null) return false; P.plan.budget = num(v.replace(/,/g, '')); return true; },
     add: (d) => addPlace(+d.day),

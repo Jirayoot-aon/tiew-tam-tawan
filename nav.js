@@ -1,7 +1,7 @@
 /* Keeping the app up to date, the "like Google Maps" look, and directions on our own map.
    APP_VER must match the number in sw.js (the deploy script checks). Loaded after app.js, before plan.js. */
 'use strict';
-const APP_VER = 40;
+const APP_VER = 41;
 
 /* ---------------- updates: phones keep the old page in memory, so ask the site which version is live ---------------- */
 const Updates = (() => {
@@ -53,7 +53,7 @@ const Help = (() => {
       ${step(2, '#ffd84d', 'ถึงแล้ว: ปักหมุด', ['ที่ที่อยู่ในแผน: เปิดแอปตอนอยู่ที่นั่น หมุดปักให้เอง', 'ที่อื่น: กดปุ่มแดง 📍 ปักหมุดที่ฉันอยู่ แล้วเลือกชื่อร้าน', 'ที่นั้นจะเข้าแผนวันนั้นให้เอง แล้วเลือกได้ว่าเป็นลำดับที่เท่าไหร่', 'ใส่รูป: กด 📷 ข้างชื่อที่นั้นในแผน หรือแตะหมุด', 'แตะหมุด แล้วจดเงินที่จ่ายได้เลย', 'ไปกันหลายคน: เปิดแผน แตะ 💰 ค่าใช้จ่าย ใส่ชื่อเพื่อน แล้วแอปคิดให้ว่าใครต้องโอนให้ใคร'], '<button class="primary" data-h="pin">📍 ลองปักหมุดตรงนี้</button>')}
       ${step(3, '#7be0b5', 'กลับมา: ดูย้อนหลัง', ['พอเลยวันกลับ ทริปจะย้ายไป 📖 Last Trip เอง', 'กดเข้าไปดูรูป เส้นทาง และเงินที่ใช้', 'กด 📚 สำรองข้อมูลเก็บไว้ เพราะรูปอยู่ในมือถือเครื่องนี้เท่านั้น'], '<button class="ghost" data-h="list">📖 เปิด Last Trip</button>')}
       <h3>🔎 อยากหาร้าน</h3>
-      <p class="hp-p">พิมพ์ชื่อในช่องค้นหา หรือซูมแผนที่เข้าไปใกล้ๆ แล้ว<b>แตะร้าน</b> จะมีปุ่มไปยังไง ดูรีวิว และปักหมุด</p>
+      <p class="hp-p">กด <b>📡 แถวนี้มีอะไร</b> ใต้ช่องค้นหา ดูที่รอบตัวเรา พิมพ์ชื่อในช่องค้นหา หรือซูมแผนที่เข้าไปใกล้ๆ แล้ว<b>แตะร้าน</b> จะมีปุ่มไปยังไง ดูรีวิว และปักหมุด</p>
       <h3>📋 เอาร้านจาก Google Maps มาใส่</h3>
       <p class="hp-p">${COPY_HOW} ข้างช่องค้นหา</p>
       <h3>🔘 ปุ่มบนหน้าจอ</h3>
@@ -263,8 +263,8 @@ const Nav = (() => {
   const n = document.createElement('div');
   n.id = 'news';
   n.innerHTML = `<b>✨ ของใหม่ในแอป</b>
-    <ul><li>✨ ในแผนดูได้ว่าใกล้ๆ มีอะไร และ 🛣️ ระหว่างทางมีอะไรน่าแวะ กดใส่แผนได้เลย</li><li>💰 แถบค่าใช้จ่าย ใส่ชื่อเพื่อน จดว่าใครจ่ายอะไร แล้วแอปบอกว่าใครต้องโอนให้ใคร เพิ่มหัวข้อเองได้ด้วย</li><li>🏷️ เลือกได้ว่าที่นั่นคืออะไร ทั้งตอนปักหมุดและในแผน เช่น โรงแรม ร้านอาหาร สถานีรถไฟ</li><li>📍 กดปักหมุดที่ฉันอยู่ ชื่อที่ใกล้ๆ อ่านออกแล้ว ถ้าเคยปักที่นั่น แอปจะถามก่อน</li><li>📋 วางรหัสจาก Google Maps แล้วแอปจะถามชื่อที่นั่นก่อน จะได้ไม่หยิบชื่อของที่ข้างๆ มา</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
-    <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">🏪 ร้านแถวฉัน</button><button class="ghost" data-n="ok">ปิด</button></div>`;
+    <ul><li>📡 ปุ่มใหม่ “แถวนี้มีอะไร” ใต้ช่องค้นหา กดแล้วเห็นร้าน ที่เที่ยว ที่จอดรถ รอบตัวเรา</li><li>✨ ในแผนดูได้ว่าใกล้ๆ มีอะไร และ 🛣️ ระหว่างทางมีอะไรน่าแวะ กดใส่แผนได้เลย</li><li>💰 แถบค่าใช้จ่าย ใส่ชื่อเพื่อน จดว่าใครจ่ายอะไร แล้วแอปบอกว่าใครต้องโอนให้ใคร เพิ่มหัวข้อเองได้ด้วย</li><li>🏷️ เลือกได้ว่าที่นั่นคืออะไร ทั้งตอนปักหมุดและในแผน เช่น โรงแรม ร้านอาหาร สถานีรถไฟ</li><li>📍 กดปักหมุดที่ฉันอยู่ ชื่อที่ใกล้ๆ อ่านออกแล้ว ถ้าเคยปักที่นั่น แอปจะถามก่อน</li><li>❓ งงตรงไหน กดปุ่มนี้มุมขวาบน มีคู่มือสั้นๆ</li></ul>
+    <div class="row"><button class="primary" data-n="help">📖 ดูวิธีใช้</button><button class="ghost" data-n="near">📡 แถวนี้มีอะไร</button><button class="ghost" data-n="ok">ปิด</button></div>`;
   n.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-n]');
     if (!b) return;
@@ -272,9 +272,7 @@ const Nav = (() => {
     n.remove();
     if (b.dataset.n === 'help') return Help.open();
     if (b.dataset.n !== 'near') return;
-    stopSpin();
-    toast('<span class="spin">📡</span> กำลังหาตำแหน่ง...', 0);
-    try { const p = await getPosition(); toast('', 1); map.flyTo({ center: [p.lng, p.lat], zoom: 16.5, speed: 2 }); } catch { toast('หาตำแหน่งไม่ได้ ลองค้นชื่อย่านแล้วซูมเข้าไปแทนนะ', 3500); }
+    aroundNow();
   });
   document.body.appendChild(n);
 })();

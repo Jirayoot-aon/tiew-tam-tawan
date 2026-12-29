@@ -320,7 +320,8 @@ a.chip { text-decoration: none; color: inherit; display: inline-block; }
 #hereChip .s + span { flex: none; max-width: calc(100% - 50px); }
 .here-chip.temp { flex: none; background: var(--sky); }
 .here-row.old .here-chip { opacity: .75; }
-.results:not(.hidden) ~ .here-row { display: none; }
+.results:not(.hidden) ~ .here-row, .results:not(.hidden) ~ .around, body.naving .around { display: none; }
+.here-chip.around { flex: none; padding: 5px 13px; font-size: 14px; background: var(--sun); border-width: 2.5px; }
 
 /* trip picker under the pin name */
 .trip-pick { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 13px; }

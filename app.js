@@ -300,12 +300,17 @@ function placePopup(r) {
   el.querySelector('[data-pop-plan]').addEventListener('click', () => { popup.remove(); Plan.quickSave({ sub: kind, ...r, icon: r.icon || '📍' }); });
 }
 map.addControl(new maplibregl.NavigationControl({ showZoom: false, visualizePitch: true }), 'top-right');
-// Location button: follows you as you move (tap again to stop), and opens the "around me" panel.
+// Follows you as you move and draws the blue dot. Its own button stays silent when a fix is slow, refused or already there, so ours (aroundNow) stands in its place.
 const geo = new maplibregl.GeolocateControl({
   positionOptions: { enableHighAccuracy: true, maximumAge: 5000 },
   trackUserLocation: true, showAccuracyCircle: true, fitBoundsOptions: { maxZoom: 16 },
 });
+const aroundBtn = document.createElement('button');
+Object.assign(aroundBtn, { type: 'button', className: 'maplibregl-ctrl-geolocate', title: 'แถวนี้มีอะไร', ariaLabel: 'แถวนี้มีอะไร', innerHTML: '<span class="maplibregl-ctrl-icon" aria-hidden="true"></span>' });
+aroundBtn.addEventListener('click', () => aroundNow());
+map.addControl({ onAdd() { const d = document.createElement('div'); d.className = 'maplibregl-ctrl maplibregl-ctrl-group'; d.append(aroundBtn); return d; }, onRemove() {} }, 'top-right');
 map.addControl(geo, 'top-right');
+geo._container.classList.add('hidden');
 
 // Slowly spin the globe until the user touches it.
 let spinning = true;
@@ -1308,7 +1313,8 @@ body.addEventListener('click', async (e) => {
   if (act === 'delete') deletePin();
   if (act === 'addExp') addExpense();
   if (act === 'turn') Plan.openTurn(current.pin);
-  if (act === 'closeAround') { aroundDismissed = true; closeSheet(); }
+  if (act === 'closeAround') closeSheet();
+  if (act === 'aroundAgain') { closeSheet(); aroundNow(); }
   if (act === 'pinHere' && here) createPin(here.lat, here.lng);
   if (act === 'ghostHere') Game.checkIn();
   if (act === 'phrases') openPhrases(current.pin ? langFor(current.pin.cc) : null, current.pin?.id);
@@ -1833,25 +1839,77 @@ const AROUND_MIN_MS = 20000;    // ...but not more often than this (free servers
 let here = null;                // latest GPS fix
 let aroundFrom = null;          // where the shown list was loaded
 let aroundLoadedAt = 0;
-let aroundDismissed = false;    // user closed the panel while tracking
+let aroundRough = false;        // opened on a quick, vague position: put it right with the first good one
+let hereAt = 0;                 // when we last knew where we are
 let aroundCat = 'food';
 
-geo.on('trackuserlocationstart', () => { aroundDismissed = false; stopSpin(); });
+geo.on('trackuserlocationstart', () => { aroundBtn.classList.add('maplibregl-ctrl-geolocate-active'); stopSpin(); });
+geo.on('trackuserlocationend', () => aroundBtn.classList.remove('maplibregl-ctrl-geolocate-active'));
 geo.on('geolocate', (e) => {
-  here = { lat: e.coords.latitude, lng: e.coords.longitude };
-  hereIs(here.lat, here.lng);
-  if (aroundDismissed) return;
-  if (!current?.around) {
-    if (!sheet.classList.contains('hidden')) return; // busy with a pin, the trip book or phrases
-    openAround();
-  } else if (distM(aroundFrom.lat, aroundFrom.lng, here.lat, here.lng) > AROUND_MOVE_M) {
+  hereIs(e.coords.latitude, e.coords.longitude);
+  if (!current?.around) return; // the list opens when asked for, never by itself
+  const off = distM(aroundFrom.lat, aroundFrom.lng, here.lat, here.lng);
+  if (aroundRough && e.coords.accuracy < 150) { aroundRough = false; if (off > 100) return refreshAround(); }
+  if (off > AROUND_MOVE_M) {
     const wait = AROUND_MIN_MS - (Date.now() - aroundLoadedAt);
     if (wait <= 0) refreshAround();
     else if (!aroundTimer) aroundTimer = setTimeout(() => { aroundTimer = null; if (current?.around) refreshAround(); }, wait);
   }
 });
 let aroundTimer = null;
-geo.on('error', () => toast('หาตำแหน่งไม่ได้ — เปิด GPS และอนุญาตตำแหน่งให้เบราว์เซอร์ก่อนนะ', 4000));
+geo.on('error', () => {}); // aroundNow does the talking
+
+/* the button on the map: it always ends in the list, or in words that say why there is none */
+let aroundAsk = 0;
+function aroundNow() {
+  stopSpin();
+  const my = ++aroundAsk, live = () => my === aroundAsk;
+  if (here && Date.now() - hereAt < 9e4) return aroundAt();
+  if (!navigator.geolocation) return aroundHelp(false);
+  let done = false, late = false, open = 2;
+  const wait = [];
+  const end = () => { done = true; wait.forEach(clearTimeout); toast('', 1); };
+  const ok = (p) => { if (done || !live()) return; end(); hereIs(p.coords.latitude, p.coords.longitude); if (!late || current?.help) aroundAt(); };
+  const no = (e) => {
+    if (done || !live()) return;
+    if (e.code !== 1 && --open) return ask(false); // the exact one failed: a rough one will do
+    end();
+    if (e.code !== 1 && hereInfo && Date.now() - hereInfo.t < 36e5) { here = { lat: hereInfo.lat, lng: hereInfo.lng }; aroundAt(); toast('ยังหาตำแหน่งใหม่ไม่เจอ ใช้จุดล่าสุดที่รู้ไปก่อนนะ', 4000); } else aroundHelp(e.code === 1);
+  };
+  const asked = {};
+  const ask = (fine) => { if (done || !live() || asked[fine]) return; asked[fine] = true; navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: fine, timeout: 15000, maximumAge: fine ? 2e4 : 3e5 }); };
+  toast('<span class="spin">📡</span> กำลังหาว่าเราอยู่ตรงไหน...<br><small>ถ้า iPhone ถามเรื่องตำแหน่ง กดอนุญาต</small>', 0);
+  ask(true);
+  wait.push(setTimeout(() => ask(false), 4000), // inside a building the exact one can take long
+    setTimeout(() => { if (live() && !done) { late = true; toast('', 1); aroundHelp(false); } }, 22000)); // some phones answer neither yes nor no; a late yes still opens the list, if the help is still there
+}
+function aroundAt() { // here is known: the list, and the map follows
+  aroundRough = true;
+  if (sheet.classList.contains('asking') || document.body.classList.contains('naving') || !$('#pickBar').classList.contains('hidden')) toast('', 1); // in the middle of something else: only show where we are
+  else if (current?.around && !sheet.classList.contains('hidden')) { sheet.classList.remove('mini'); refreshAround(); } else openAround();
+  map.flyTo({ center: [here.lng, here.lat], zoom: Math.max(map.getZoom(), 15.5), speed: 2 }, { geolocateSource: true });
+  if (!geo._setup || ['ACTIVE_LOCK', 'WAITING_ACTIVE'].includes(geo._watchState)) return;
+  if (/ERROR/.test(geo._watchState)) geo.trigger(); // off first
+  geo.trigger();
+}
+function aroundHelp(denied) {
+  if (!sheet.classList.contains('hidden') && !current?.around && !current?.help) return toast(denied ? 'แอปยังไม่ได้สิทธิ์ดูตำแหน่ง' : 'ยังหาตำแหน่งไม่เจอ ลองใหม่ในที่โล่งนะ', 4000);
+  if (current) current.urls.forEach(URL.revokeObjectURL);
+  clearPois();
+  current = { pin: null, photos: [], urls: [], help: true };
+  body.innerHTML = `
+    <div class="head"><div class="ttl"><div class="big" style="font-size:20px">${denied ? '🔒 แอปยังไม่ได้สิทธิ์ดูตำแหน่ง' : '📡 ยังหาตำแหน่งไม่เจอ'}</div></div>
+      <button class="icon" data-act="close" aria-label="ปิด">✕</button></div>
+    <div class="card hp" style="--c:#8fd3ff"><div>${denied ? '<b>เปิดบน iPhone แบบนี้</b>' : '<b>ลองแบบนี้</b>'}<ol>
+      ${denied ? '' : '<li>ออกไปที่โล่งหรือใกล้หน้าต่าง แล้วกดลองใหม่</li>'}
+      <li>เปิด <b style="font-size:inherit">การตั้งค่า</b> → ความเป็นส่วนตัวและความปลอดภัย → บริการหาตำแหน่งที่ตั้ง ให้เปิดอยู่</li>
+      <li>ในหน้าเดียวกัน แตะ <b style="font-size:inherit">เว็บไซต์ Safari</b> → เลือก “ขณะใช้แอป” และเปิด “ตำแหน่งที่แม่นยำ”</li>
+      <li>ปิดแอปนี้แล้วเปิดใหม่ ถ้า iPhone ถาม กดอนุญาต</li></ol>
+      <div class="row"><button class="primary" data-act="aroundAgain">🔄 ลองใหม่</button></div></div></div>
+    <p class="note">ระหว่างนี้ พิมพ์ชื่อย่านในช่องค้นหา หรือซูมแผนที่เข้าไปดูร้านได้เหมือนเดิม</p>`;
+  showSheet();
+}
+$('#aroundChip').addEventListener('click', () => aroundNow());
 
 /* ---------------- the small line under the search box: village · tambon · amphoe where we are now + temperature ---------------- */
 const HERE_KEY = 'here-info', HERE_EVERY = 5 * 6e4;
@@ -1883,6 +1941,7 @@ function paintHere() {
 }
 async function hereIs(lat, lng) { // called with every GPS fix the app gets
   here = { lat, lng };
+  hereAt = Date.now();
   localStorage.setItem('here-on', '1');
   const old = hereInfo, moved = !old?.parts.length || distM(old.lat, old.lng, lat, lng) > 250;
   if (hereBusy || Date.now() - hereTried < 15000 || (hereFresh && !moved && Date.now() - old.t < HERE_EVERY)) return;

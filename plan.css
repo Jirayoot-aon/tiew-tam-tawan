@@ -340,3 +340,20 @@ body.planning .maplibregl-control-container, body.planning .maplibregl-popup { d
 .pl-whor select { flex: none; width: 42%; }
 .exp-by { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 14px; font-weight: 700; }
 .exp-by select { flex: 1; }
+/* what else is close by, or along the road */
+.pl-tool { margin: 4px 0 8px 8px; }
+.pl-tool .chip, .pl-way { padding: 4px 11px; font-size: 13px; }
+.pl-lg .pl-way { margin-left: 4px; }
+.pl-nearb { margin: 0 0 10px; background: var(--sun); }
+.pl-ways { margin: 0 0 10px; line-height: 1.4; }
+.pl-ways small { display: block; color: var(--muted); }
+.pl-nb { display: flex; gap: 10px; padding: 11px 0; border-top: 2px dashed #e8dfcc; }
+.pl-nb > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pl-nb b { font-size: 15px; line-height: 1.35; }
+.pl-nb small { display: block; font-size: 12.5px; color: var(--muted); }
+.pl-nb .pl-far { display: block; }
+.pl-nb .row { margin: 7px 0 0; }
+.pl-nb .chip { font-size: 13px; padding: 5px 11px; }
+.pl-nb .chip.on { background: var(--mint); }
+#nbList { min-height: 120px; }
+#aroundNext .pl-ask { margin: 10px 0 0; line-height: 1.45; }

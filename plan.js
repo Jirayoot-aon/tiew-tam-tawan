@@ -554,7 +554,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       const sleep = staysOn(p, date);
       const legRow = (g) => {
         if (!g) return '';
-        if (g.k === 'road') return `<span class="pl-lg">${hopTxt(hop(g.a, g.b))}</span>`;
+        if (g.k === 'road') return `<span class="pl-lg">${hopTxt(hop(g.a, g.b))}${wayBtn(g, legs)}</span>`;
         if (g.k === 'far') return '<span class="pl-lg">🌏 ไกลมาก ยังไม่ได้ใส่เที่ยวบิน</span>';
         const b = g.b.b, len = flightLen(b);
         return `<span class="pl-lg">✈️ ${[[b.name, b.no].filter(Boolean).map(esc).join(' '), b.dep && b.arr ? `${esc(b.dep)} → ${esc(b.arr)}` : '', len ? fmtMin(len) : ''].filter(Boolean).join(' · ') || 'บิน'}</span>`;
@@ -607,13 +607,14 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     const d = P.day, date = addDays(p.start, d - 1), list = placesOf(p, d), pos = list.filter(hasPos);
     const chips = Array.from({ length: n }, (_, i) => i + 1).map((k) => { const dt = addDays(p.start, k - 1); return btn('day', `<small>วันที่ ${k}</small><b>${fmt(dt, { day: 'numeric' })}</b><small>${fmt(dt, { weekday: 'short' })}</small>`, k === d ? 'on' : '', `data-d="${k}" style="--c:${dayColor(k)}"`); }).join('');
     let k = 0, prev = null;
+    const all = chain(p);
     const rows = list.map((x, i) => {
       let leg = '';
       if (hasPos(x)) {
-        if (prev) leg = `<a class="pl-hop" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${prev.lat},${prev.lng}&destination=${x.lat},${x.lng}">↓ ${hopTxt(hop(prev, x))} <u>ดูทาง</u></a>`;
+        if (prev) leg = `<a class="pl-hop" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&origin=${prev.lat},${prev.lng}&destination=${x.lat},${x.lng}">↓ ${hopTxt(hop(prev, x))} <u>ดูทาง</u></a>${((g) => (g ? `<div class="pl-tool">${wayBtn(g, all.legs)}</div>` : ''))(all.legs.find((g) => g.a.x === prev && g.b.x === x))}`;
         prev = x;
       }
-      return `${leg}<div class="pl-row">${placeRow(x, badge(hasPos(x) ? ++k : '–', dayColor(d)))}${camBtn(x)}<span class="pl-move pl-edit">${btn('up', '▲', '', `data-id="${esc(x.id)}" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}`)}${btn('down', '▼', '', `data-id="${esc(x.id)}" aria-label="เลื่อนลง" ${i < list.length - 1 ? '' : 'disabled'}`)}</span></div>`;
+      return `${leg}<div class="pl-row">${placeRow(x, badge(hasPos(x) ? ++k : '–', dayColor(d)))}${camBtn(x)}<span class="pl-move pl-edit">${btn('up', '▲', '', `data-id="${esc(x.id)}" aria-label="เลื่อนขึ้น" ${i ? '' : 'disabled'}`)}${btn('down', '▼', '', `data-id="${esc(x.id)}" aria-label="เลื่อนลง" ${i < list.length - 1 ? '' : 'disabled'}`)}</span></div>${hasPos(x) && !ro ? `<div class="pl-tool">${btn('near', '✨ ใกล้ๆ ที่นี่มีอะไร', 'chip', `data-id="${esc(x.id)}"`)}</div>` : ''}`;
     }).join('');
     const sleep = staysOn(p, date);
     const ll = (x) => `${x.lat},${x.lng}`, mid = pos.slice(1, -1).slice(0, 9);
@@ -917,10 +918,8 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     try { go(pad); } catch { try { go(20); } catch { /* MapLibre throws when the padding leaves no room */ } }
   }
   /* ---- the trip as a little film (film.js draws and records it) ---- */
-  function filmLegs(p, day = 0, W = wordsFor(false)) { // the whole trip, or one day: from where the day before ended to its own last stop
-    const { stops, legs } = chain(p), n = nDays(p), out = [], roads = new Map();
-    let k = 0;
-    if (day) for (const s of stops) if (s.x) s.no = s.d === day ? ++k : 0; // a day on its own counts from 1
+  function roadsOf(legs) { // leg → the points of its real road, for the legs whose road is known
+    const roads = new Map();
     for (const r of runsOf(legs)) { // one looked-up road can cover several legs: cut it at the stops
       const k = ROADS[r.key];
       if (!k) continue;
@@ -936,6 +935,12 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
         from = Math.min(to, pts.length - 2);
       });
     }
+    return roads;
+  }
+  function filmLegs(p, day = 0, W = wordsFor(false)) { // the whole trip, or one day: from where the day before ended to its own last stop
+    const { stops, legs } = chain(p), n = nDays(p), out = [], roads = roadsOf(legs);
+    let k = 0;
+    if (day) for (const s of stops) if (s.x) s.no = s.d === day ? ++k : 0; // a day on its own counts from 1
     const label = (s) => ({ no: s.x ? s.no : 0, name: s.x ? nameOf(s.x) : s.air ? W.port(s.air) : '' });
     const fly = (a, b, d, to) => ({ k: 'air', d, pts: arc(a, b), m: 0, ...to });
     for (const g of legs) {
@@ -1030,7 +1035,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
   }
   /* ---------------- dialogs ---------------- */
   let onSubmit = null;
-  function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; endLook(); dlgUrls.splice(0).forEach((u) => URL.revokeObjectURL(u)); }
+  function closeModal() { modalEl.classList.add('hidden'); modalEl.innerHTML = ''; onSubmit = null; searchSeq2++; nearBy = null; endLook(); dlgUrls.splice(0).forEach((u) => URL.revokeObjectURL(u)); }
   function modal(title, html, submit, okText = 'บันทึก') {
     modalEl.innerHTML = `<form class="pl-dlg" novalidate><div class="pl-dh"><b>${title}</b><button type="button" class="icon" data-p="mclose" aria-label="ปิด">✕</button></div>${html}${submit ? `<button class="primary pl-wide">${okText}</button>` : ''}</form>`;
     onSubmit = submit;
@@ -1145,6 +1150,7 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
       <div class="pl-f"><span>ที่นี่คืออะไร</span>${typePicker(x.icon)}</div>
       <div class="pl-2">${F('ไปวันไหน', daySel(x.day, '⭐ เก็บไว้ก่อน'))}${F('กี่โมง', inp('time', x.time, 'type="time"'))}</div>
       ${F('โน้ต', inp('note', x.note, 'maxlength="300" placeholder="เช่น จองคิวก่อน, ปิดวันจันทร์"'))}
+      ${hasPos(x) ? btn('near', '✨ ใกล้ๆ ที่นี่มีอะไร', 'chip pl-nearb', `type="button" data-id="${esc(x.id)}"`) : ''}
       <div class="row">${links}</div>
       <div class="row">${x.pinId ? btn('pin', '✅ ไปมาแล้ว เปิดหมุด', 'chip', `type="button" data-id="${esc(x.pinId)}"`) : btn('arrive', '📍 ถึงแล้ว ปักหมุดจริง', 'chip', `type="button" data-id="${esc(x.id)}"`)}${btn('placeDel', '🗑️ ลบ', 'chip', `type="button" data-id="${esc(x.id)}"`)}</div>`, async (f) => {
       const day = +f.day, moved = day !== (x.day || 0);
@@ -1492,6 +1498,111 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     await drawTurn();
     await turnDone(tripId, pinId);
   });
+
+  /* ---- what else is there: around a place of the plan ({ x }), or along the road between two ({ g }) ---- */
+  let nearBy = null; // { x | g, line, cat, list, max, seq, added: place id → how far along the way }
+  const NB_ICON = { '🏧': '💰', '💊': '🏥', '🅿️': '🚗' }; // the icon of the tab → the one a place is kept under
+  const wayBtn = (g, legs) => (P.ro || g.foot || hop(g.a, g.b).m < 5000 ? '' : ` ${btn('way', '🛣️ แวะระหว่างทาง', 'chip pl-way', `data-i="${legs.indexOf(g)}"`)}`);
+  const stopName = (s) => (s.x ? nameOf(s.x) : `สนามบิน${AIR[s.air].name}`);
+  const wayHead = (g, line) => { const h = hop(g.a, g.b); return `<b>${esc(stopName(g.a))} → ${esc(stopName(g.b))}</b><small>${fmtDist(h.m)} · ${fmtS(h.s)}${line.length > 2 ? '' : ' · ยังไม่มีเส้นทางถนนจริง ใช้เส้นตรงไปก่อน'}</small>`; };
+  function nearDlg({ x, g, legs }) {
+    const cats = g ? Near.WAY : Object.fromEntries(AROUND.map((k) => [k, CATS[k]])), h = g && hop(g.a, g.b), line = g && wayLine(g, legs);
+    modal(g ? '🛣️ แวะระหว่างทาง' : `✨ ใกล้ ${esc(nameOf(x))}`, `${g ? `<p class="pl-ways">${wayHead(g, line)}</p>` : ''}
+      <div class="tabs pl-nbt">${Object.entries(cats).map(([k, c]) => `<button type="button" data-p="nbcat" data-k="${k}" style="--c:${c.color}">${c.icon} ${c.label}</button>`).join('')}</div><div id="nbList"></div>
+      <p class="note">${g ? 'ถ้าขับทางด่วน บางที่ต้องลงทางด่วนก่อน และจุดพักรถบางแห่งเข้าได้ฝั่งเดียว เช็กทางใน Google Maps อีกที' : 'ระยะเป็นเส้นตรง'} · ข้อมูล © OpenStreetMap, Overture · ไม่มีดาวรีวิว กดดูใน Google Maps</p>`);
+    nearBy = { x, g, legs, line, cats, max: 8, seq: 0, added: new Map() };
+    pickNear(g ? (h.m > 3e4 ? 'rest' : 'food') : 'sights');
+  }
+  const wayLine = (g, legs) => roadsOf(legs).get(g) || [[g.a.lng, g.a.lat], [g.b.lng, g.b.lat]];
+  async function pickNear(cat) {
+    const me = nearBy, my = ++me.seq, gone = () => nearBy !== me || me.seq !== my, c = me.cats[cat], cc = (me.x || me.g.b.x || me.g.a.x)?.cc || mainCC(P.plan), out = $('#nbList');
+    Object.assign(me, { cat, list: null, max: 8 });
+    modalEl.querySelectorAll('.pl-nbt button').forEach((b) => b.classList.toggle('on', b.dataset.k === cat));
+    out.innerHTML = `<p class="muted"><span class="spin">🔎</span> กำลังหา${c.label}${me.g ? 'ตามเส้นทาง' : 'แถวนี้'}...</p>`;
+    if (me.g && me.line.length < 3 && !me.tried) { // the real road first: rest areas are only found next to it
+      me.tried = true;
+      const run = runsOf(me.legs).find((r) => r.legs.includes(me.g)), t0 = Date.now();
+      if (run && !ROADS[run.key]) { roadFail.delete(run.key); loadRoads(runsOf(me.legs).filter((r) => r.d === me.g.d)); }
+      while (run && !ROADS[run.key] && !roadFail.has(run.key) && !gone() && Date.now() - t0 < 15000) await new Promise((r) => setTimeout(r, 200));
+      if (nearBy !== me) return;
+      me.line = wayLine(me.g, me.legs);
+      const head = modalEl.querySelector('.pl-ways');
+      if (head) head.innerHTML = wayHead(me.g, me.line);
+      if (gone()) return;
+    }
+    let l;
+    try { l = me.g ? await Near.along(me.line, cat, cc, gone) : await fetchNearby({ id: `at:${ll5(me.x)}`, lat: me.x.lat, lng: me.x.lng }, cat, gone); } catch {
+      if (!gone()) out.innerHTML = '<p class="muted">โหลดไม่ได้ (เน็ตช้าหรือเซิร์ฟเวอร์ไม่ว่าง) แตะหมวดนี้อีกครั้งเพื่อลองใหม่</p>';
+      return;
+    }
+    if (gone()) return;
+    me.list = l;
+    await nameNb(0);
+  }
+  async function nameNb(from) { // show them at once, then again when the names have been turned into ones we can read
+    const me = nearBy, my = me.seq, gone = () => nearBy !== me || me.seq !== my, cc = (me.x || me.g.b.x || me.g.a.x)?.cc || mainCC(P.plan);
+    me.busy = me.list.slice(from, me.max).some((p) => !PlaceNames.readableOnly(readFirst(p.name, p.alt)[0]));
+    drawNb();
+    await readableNames(me.list.slice(from, me.max), cc, gone).catch(() => false);
+    if (gone()) return;
+    me.busy = false;
+    drawNb();
+  }
+  function drawNb() {
+    const { x, g, list, cats, cat, max, line, added } = nearBy, c = cats[cat], h = g && hop(g.a, g.b), all = g && line.reduce((s, q, i) => (i ? s + distM(line[i - 1][1], line[i - 1][0], q[1], q[0]) : 0), 0), day = g ? g.d : x.day;
+    const mid = g ? line[Math.floor(line.length / 2)] : [x.lng, x.lat], gm = (q, lat, lng) => `https://www.google.com/maps/search/${encodeURIComponent(q)}/@${lat},${lng},${g ? 11 : 16}z`;
+    const card = (p, i) => {
+      const mine = added.has(p.id), there = !mine && P.plan.places.some((q) => hasPos(q) && distM(q.lat, q.lng, p.lat, p.lng) < 60 && [p.name, p.raw, p.alt].some((n) => n && bare(n) === bare(q.name)));
+      const where = g ? `ขับไปแล้วราว ${fmtS((p.m / (all || 1)) * h.s)} · ${p.off < 150 ? 'อยู่ริมทางเลย' : `ห่างจากเส้นทาง ${fmtDist(p.off)}`}` : `${fmtDist(p.dist)} · ${travelHint(p.dist)}`;
+      return `<div class="pl-nb" style="--c:${c.color}"><span class="exp-ic">${c.icon}</span><div><b>${esc(p.name)}${p.famous ? ' <i class="tag">ดัง</i>' : ''}</b>${p.alt ? `<div class="pl-sign">${esc(p.alt)}</div>` : ''}<small>${esc([p.cuisine || p.kind, p.extra].filter(Boolean).join(' · '))}</small><span class="pl-far">${where}</span>
+        <div class="row">${there ? '<span class="pl-tag on">✓ อยู่ในแผนแล้ว</span>' : btn('nbadd', mine ? '✓ ใส่แล้ว (แตะเพื่อเอาออก)' : day ? `＋ ใส่แผนวันที่ ${day}` : '＋ เก็บไว้', mine ? 'chip on' : 'chip', `type="button" data-i="${i}"`)}<a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/${encodeURIComponent(p.named === false ? c.label : p.alt || p.name)}/@${p.lat.toFixed(6)},${p.lng.toFixed(6)},17z">⭐ รีวิว/แผนที่</a></div></div></div>`;
+    };
+    $('#nbList').innerHTML = (nearBy.busy ? '<p class="muted"><span class="spin">🔤</span> กำลังแปลชื่อให้อ่านออก...</p>' : '') + (list.length ? list.slice(0, max).map(card).join('') : `<p class="muted">ไม่เจอ${c.label}ในข้อมูล${g ? 'ตามเส้นทางนี้' : 'แถวนี้'}</p>`)
+      + (list.length > max ? btn('nbmore', `ดูเพิ่ม อีก ${list.length - max} ที่`, 'ghost pl-wide', 'type="button"') : '')
+      + `<a class="chip" target="_blank" rel="noopener" href="${gm(c.label, mid[1], mid[0])}">🔎 ค้น${c.label}ใน Google Maps</a>`;
+  }
+  async function addNb(i) { // into the plan, right where it belongs; the same tap again takes it out
+    const me = nearBy, { x, g, added, cats, cat } = me, p = me.list[i], plan = P.plan, base = x || g.b.x || g.a.x;
+    if (added.has(p.id)) { drop(plan.places, added.get(p.id).id); added.delete(p.id); } else {
+      const n = { id: uid(), name: p.named === false ? `${p.kind || cats[cat].label} ใกล้ ${base ? nameOf(base) : ''}`.trim() : p.raw || p.name, lat: p.lat, lng: p.lng, cc: base?.cc || '', city: x?.city || '', sub: x?.city || '', icon: '📍', day: 0, time: '', note: '' }, icon = NB_ICON[cats[cat].icon] || cats[cat].icon;
+      if (typeName(icon)) setType(n, icon); else n.icon = icon;
+      const day = g ? g.d : x.day || 0, l = placesOf(plan, day);
+      let at = l.length;
+      if (x) at = l.indexOf(x) + 1;
+      else {
+        const b = g.b.x && l.indexOf(g.b.x), a = g.a.x ? l.indexOf(g.a.x) : -1;
+        at = g.b.x && b >= 0 ? b : a >= 0 ? a + 1 : l.length;
+        if (g.b.x && b >= 0) while (at > 0 && [...added.values()].some((q) => q.id === l[at - 1].id && q.m > p.m)) at--; // in the order one drives past them
+      }
+      putAt(plan, n, day, at);
+      added.set(p.id, { id: n.id, m: p.m || 0 });
+    }
+    await save();
+    render();
+    if (nearBy === me) drawNb();
+  }
+  // from "around me" and from a pin, with no plan open
+  const goalTrip = async (pin) => { const id = pin.tripId || activeTrip.get(), t = id && await tripOf(id); return t && !tripEnded(t) ? t : null; };
+  async function canAdd(pin) { return !!(await goalTrip(pin)); }
+  async function addNear(q, icon, pin) {
+    const t = await goalTrip(pin), p = t?.plan;
+    if (!p) return false;
+    const day = dayOf(p, today()), name = q.named === false ? `${q.kind || ''} ใกล้ ${pin.name || pin.area || ''}`.trim() : q.raw || q.name, old = p.places.find((x) => hasPos(x) && bare(x.name) === bare(name) && distM(x.lat, x.lng, q.lat, q.lng) < 100);
+    if (old) { toast('ที่นี่อยู่ในแผนแล้ว ✓', 2500); return true; }
+    const x = { id: uid(), name, lat: q.lat, lng: q.lng, cc: pin.cc || '', city: pin.area || '', sub: pin.area || '', icon: '📍', day: 0, time: '', note: '' }, ic = NB_ICON[icon] || icon;
+    if (typeName(ic)) setType(x, ic); else x.icon = ic;
+    if (day) putAt(p, x, day, turnAt(p, day, Date.now(), await bornOf())); else p.places.push(x);
+    await dbPut('trips', t);
+    await refresh(t.id);
+    toast(day ? `ใส่ในแผนวันที่ ${day} แล้ว ✓` : `เก็บเข้าทริป “${esc(t.name)}” แล้ว ✓`, 2500);
+    return true;
+  }
+  async function nextUp(at) { // "around me": how much time is left before the next place of today
+    const t = await goalTrip(at), p = t?.plan, day = p && dayOf(p, today()), x = day && placesOf(p, day).find((q) => hasPos(q) && !q.pinId);
+    if (!x) return '';
+    const m = distM(at.lat, at.lng, x.lat, x.lng), d = new Date(), left = x.time ? +x.time.slice(0, 2) * 60 + +x.time.slice(3, 5) - d.getHours() * 60 - d.getMinutes() : null;
+    return `<p class="pl-ask">🗓️ ที่ถัดไปในแผน: <b>${esc(nameOf(x))}</b> · ห่าง ${fmtDist(m)}${left == null ? '' : left > 0 ? `<br>⏰ นัดไว้ ${esc(x.time)} อีก ${fmtMin(left)}` : `<br>⏰ เลยเวลา ${esc(x.time)} แล้ว`}</p>`;
+  }
 
   /* ---- find a place to add ---- */
   const SPOT = 'จุดจาก Google Maps'; // a pasted position that has no name yet
@@ -1854,6 +1965,11 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
     book: (d) => editBook(d.id, d.type, d.cost),
     bookDel: (d) => { if (!confirm('ลบการจองนี้?')) return false; drop(P.plan.books, d.id); closeModal(); return true; },
     cost: (d) => editCost(d.id),
+    near: (d) => { const x = P.plan.places.find((q) => q.id === d.id); if (x && hasPos(x)) nearDlg({ x }); return false; },
+    way: (d) => { const { legs } = chain(P.plan), g = legs[+d.i]; if (g) nearDlg({ g, legs }); return false; },
+    nbcat: (d) => { pickNear(d.k); return false; },
+    nbmore: () => { const from = nearBy.max; nearBy.max += 8; nameNb(from); return false; },
+    nbadd: async (d) => { await addNb(+d.i); return false; },
     crew: crewDlg, who: whoDlg, cats: catsDlg, sendSum,
     exp: (d) => editExp(d.id),
     crewAdd: () => { const l = $('#crewList'), n = l.children.length; if (n >= 20) return false; l.insertAdjacentHTML('beforeend', modalEl.crewLine(null, n)); l.lastElementChild.focus(); return false; },
@@ -1969,5 +2085,5 @@ JFK|นิวยอร์ก|40.641|-73.778|America/New_York`.split('\n').map((l
 
   if (location.hash.startsWith('#trip=')) openLink(location.hash);
   addEventListener('hashchange', () => { if (location.hash.startsWith('#trip=')) openLink(location.hash); });
-  return { open, quickSave, pasteLink, openLink, joinPlan, pinRow, openTurn, pinRenamed, pinTyped, dropPin, addedBy };
+  return { open, quickSave, pasteLink, openLink, joinPlan, pinRow, openTurn, pinRenamed, pinTyped, canAdd, addNear, nextUp, dropPin, addedBy };
 })();
